@@ -104,6 +104,7 @@ int main() {
   std::vector<uint8_t> raw(SCENE_BYTES), encoded(SCENE_BYTES);
   assert(scene_encode(original.get(),raw.data()));
   std::string layout=fixtureBase64(raw.data(),raw.size()),policy(632,'B'),appearance(940,'C');
+  ScreenAlbumPolicy album=screenAlbumPolicyDefault();
   assert(layout.size()==4*((SCENE_BYTES+2)/3));
   assert(fixtureDecode(layout)==raw);
   assert(scene_decode_candidate(decoded.get(),raw.data(),raw.size()));
@@ -135,7 +136,7 @@ int main() {
     size_t capacity = screenConfigCapacity(weather, settings, schedule, notices);
     DynamicJsonDocument doc(capacity);
     assert(screenConfigDocument(doc, layout.c_str(), weather, settings,
-                                 schedule, notices, policy.c_str(), appearance.c_str()));
+                                 schedule, notices, album, policy.c_str(), appearance.c_str()));
     assert(doc["rules"].size() == count && doc["notices"].size() == count);
     assert(doc["settings"]["display"]["luminance"] == 0);
     assert(doc["weather"]["key"].as<std::string>() == std::string(256, 'k'));
@@ -156,7 +157,14 @@ int main() {
     assert(restored["policy"].as<std::string>() == policy);
     assert(restored["appearance"].as<std::string>() == appearance);
     assert(restored["schema"] == 2);
-    assert(restored.size() == 11);
+    assert(restored.size() == 12);
+    assert(restored["album"]["priority"] == "high");
+    assert(restored["album"]["brightness"] == 30);
+    assert(restored["album"]["external_minutes"] == 0);
+    assert(restored["album"]["battery_minutes"] == 5);
+    assert(restored["album"]["exit_single"] == false);
+    assert(restored["album"]["exit_double"] == true);
+    assert(restored["album"]["exit_manual"] == true);
     assert(!restored.containsKey("font_data"));
     assert(!restored.containsKey("wallpaper_data"));
     // Exercise the device's single-pool composer at the actual payload size.
@@ -166,7 +174,7 @@ int main() {
     {
       std::string a=layout, b=policy, c=appearance;
       JsonObject screen=compact.createNestedObject("screen");
-      screenConfigFields(screen, "", weather, settings, schedule, notices, "", "");
+      screenConfigFields(screen, "", weather, settings, schedule, notices, album, "", "");
       screen["layout"]=a; screen["policy"]=b; screen["appearance"]=c;
     }
     assert(!compact.overflowed());
