@@ -27,6 +27,7 @@ static struct {
   bool albumStatusKnown = false;
   size_t commandSize = 0;
   uint32_t configuredSession = 0, lastId = 0, restartRequest = 0;
+  uint32_t albumRateTarget = 0;
   uint32_t albumId=0, albumEpoch=0, albumOwned[MEDIA_IMAGE_SLOTS]={};
   unsigned result = MEDIA_OFFLINE, lastOp = 0;
   const char *state = "unavailable", *requestState = "idle";
@@ -114,8 +115,12 @@ static void screenMediaFallback() {
 static void screenMediaSnapshot(const uint8_t *p, size_t n) {
   if (n == sizeof(screenMedia.snapshot) + MEDIA_ALBUM_MODE_STATUS_BYTES) {
     if (p[31] < 6) return;
+    const bool wasAlbumActive = screenMedia.albumStatusKnown && screenMedia.albumStatus[16] != 0;
     memcpy(screenMedia.albumStatus, p + sizeof(screenMedia.snapshot), MEDIA_ALBUM_MODE_STATUS_BYTES);
     screenMedia.albumStatusKnown = true;
+    const bool albumActive = screenMedia.albumStatus[16] != 0;
+    if (wasAlbumActive != albumActive)
+      screenMedia.albumRateTarget = albumActive ? screenMedia.desired : 115200u;
     screenMedia.albumId = media_u32(screenMedia.albumStatus + 4);
     n = sizeof(screenMedia.snapshot);
   }
@@ -1008,6 +1013,28 @@ static void screenMediaPoll(uint32_t now) {
   }
   if (screenMedia.phase)
     return;
+  /* Album entry uses the configured fast link; after MCU timeout/exit, wait
+   * until the current HTTP batch has drained, then negotiate the quiet rate.
+   * This is a two-sided baud handshake, never a unilateral UART reconfigure. */
+  if (screenMedia.albumRateTarget && !screenMedia.pending &&
+      !screenJpegBusy.load() && screenMediaAvailable()) {
+    const uint32_t target = screenMedia.albumRateTarget;
+    if (target == screenMedia.rate) {
+      screenMedia.albumRateTarget = 0;
+    } else {
+      uint8_t baud[5] = {MEDIA_BAUD};
+      media_put32(baud + 1, target);
+      if (screenMediaWrite(MEDIA_LINK, 0, baud, sizeof(baud))) {
+        screenMedia.target = target;
+        screenMedia.phase = 1;
+        screenMedia.deadline = now + 2200;
+        screenMedia.ready = false;
+        screenMedia.state = "negotiating";
+        screenMedia.albumRateTarget = 0;
+        return;
+      }
+    }
+  }
   if (screenMedia.mode && !screenMedia.attempted &&
       (!screenMedia.deadline || (int32_t)(now - screenMedia.deadline) >= 0) &&
       !screenImage.active) {
