@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 from unittest.mock import patch
 import zlib
 
@@ -24,6 +25,12 @@ BOOT = bytes((i * 137 ^ (i >> 8)) & 255 for i in range(0x14000))
 
 
 class BackupTest(unittest.TestCase):
+    def test_http_401_has_actionable_auth_error(self):
+        device=backup.Device("http://127.0.0.1")
+        error=urllib.error.HTTPError("http://127.0.0.1/api/v1/command",401,"Unauthorized",{},None)
+        with patch("urllib.request.urlopen",side_effect=error):
+            with self.assertRaisesRegex(PermissionError,"G3 rejected HTTP Basic authentication"):
+                device.command("status.get")
     def run_client(self, fault=""):
         calls, pending = [], {}
         session, reads = 1234, 0

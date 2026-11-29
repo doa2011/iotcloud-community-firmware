@@ -45,6 +45,11 @@ static void screenSensePoll(uint32_t now){
  }
 }
 static const char *screenSenseCommand(const String &action,JsonObjectConst params,JsonObject out){
+ if(action=="screen.sense.receipt.get"){
+  // Explicit read-only receipt endpoint. It never allocates a new MCU request.
+  if(params.size())return "invalid_params";
+  screenSenseGet(out);return "ok";
+ }
  if(action=="screen.sense.get"){
   if(params.size()>1 || (params.size()==1 && !params["passive"].is<bool>()))return "invalid_params";
   // Passive receipt polling never allocates a new UART request ID.

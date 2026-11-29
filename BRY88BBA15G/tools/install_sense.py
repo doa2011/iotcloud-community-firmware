@@ -50,7 +50,9 @@ def validate(data):
         raise ValueError("unexpected trailing data")
 
 def query(device, passive=False):
-    return device.command("screen.sense.get", {"passive": True} if passive else None)
+    # Poll the existing receipt through a parameterless read-only endpoint.
+    # Do not rely on MessagePack bool decoding for a passive flag.
+    return device.command("screen.sense.receipt.get" if passive else "screen.sense.get")
 
 def wait(device,receipt):
     deadline=time.monotonic()+25
@@ -175,4 +177,9 @@ def main():
     print("Installed; CRC32:",f"{crc:08x}","bytes:",len(data))
 
 if __name__=="__main__":
-    main()
+    try:
+        main()
+    except PermissionError as error:
+        raise SystemExit(f"Authentication failed: {error}") from None
+    except (RuntimeError, TimeoutError, OSError) as error:
+        raise SystemExit(f"Sense installer stopped safely: {error}") from None

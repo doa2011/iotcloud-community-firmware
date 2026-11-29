@@ -25,14 +25,31 @@ class Device:
     def __init__(self,data):
         self.data=data
     def command(self,action,params=None):
-        assert action in ("screen.sense.get","screen.layout.get")
+        assert action in ("screen.sense.get","screen.sense.receipt.get","screen.layout.get")
         if action=="screen.sense.get":
             return {"supported":True,"state":"complete"}
         at=params["offset"]
         return {"total":len(self.data),"offset":at,"revision":7,
                 "crc":zlib.crc32(self.data),"bytes":base64.b64encode(self.data[at:at+params["limit"]]).decode()}
 
+class ReceiptDevice:
+    def __init__(self):
+        self.calls=[]
+    def command(self,action,params=None):
+        self.calls.append((action,params))
+        if action=="screen.sense.get":
+            return {"supported":True,"state":"pending","session":17,"request":4}
+        if action=="screen.sense.receipt.get":
+            assert params is None
+            return {"supported":True,"state":"complete","code":0,"session":17,"request":4}
+        raise AssertionError(action)
+
 class SenseCheck(unittest.TestCase):
+    def test_wait_uses_parameterless_receipt_endpoint(self):
+        device=ReceiptDevice()
+        result=sense.wait(device,{"session":17,"request":4})
+        self.assertEqual(result["state"],"complete")
+        self.assertEqual(device.calls,[("screen.sense.receipt.get",None)])
     def test_home(self):
         data=layout()
         self.assertTrue(sense.preflight(Device(data))["sense_home_compatible"])
