@@ -174,7 +174,7 @@ static void testLinkReset() {
   assert(invalidations == invalidated);
   screenImage.state = "staged_verified";
   screenImage.active = false;
-  assert(!screenOtaPowerLeaseActive());
+  assert(screenOtaPowerLeaseActive());
   screenImage.state = "installing";
   screenImage.installSession = screenGuard.session;
   screenImage.deadline = testMillis + 240000;
@@ -485,10 +485,11 @@ int main(int argc, char **argv) {
            std::vector<uint8_t>(nor.begin(), nor.begin() + image.size()));
   }
   screenImage.bootstrap = false;
-  /* The third pass models factory bootstrap, whose committed install must
-   * keep the UART lease. Reset the fixture to a staged-but-not-installing
-   * application before checking ordinary business traffic resumes. */
+  /* Both staging and installation retain exclusive UART ownership. */
   screenImage.state = "staged_verified";
+  assert(screenOtaPowerLeaseActive());
+  assert(!screenBusinessSend("blocked",7));
+  screenImage.state = "installed";
   assert(!screenOtaPowerLeaseActive());
   assert(blockedBusiness >= 3 * BRY_IMAGE_LIMIT / 1024);
   assert(screenBusinessSend("business-resumed\r\n", 18));

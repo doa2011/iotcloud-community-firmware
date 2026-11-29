@@ -761,6 +761,17 @@ static void screenServicesPoll(uint32_t now) {
     screenOtaPreparePoll(millis());
     return;
   }
+  // A verified stage remains exclusively owned until install/cancel/expiry.
+  if (!strcmp(screenImage.state,"staged_verified")) {
+    if(screenOtaErrorText()[0] || screenGuard.session!=screenImage.installSession || !screenGuard.mode ||
+       (int32_t)(now-screenImage.deadline)>=0) {
+      screenOtaTraceMark("stage_invalidated");
+      screenOtaError="staged_session_lost_or_expired";
+      screenImage.state="install_failed";
+      invalidateBusinessStatusCache();
+    }
+    return;
+  }
   screenLayoutUpload.expire(now);
   screenModulePowerPoll(now);
   // Preserve UART RX and media link heartbeats, but defer unrelated scene,

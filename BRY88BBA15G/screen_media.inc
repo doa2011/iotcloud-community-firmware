@@ -953,7 +953,6 @@ static void screenMediaPoll(uint32_t now) {
   /* RX callbacks above can advance seen after screenPoll captured its tick.
    * Refresh here so unsigned age arithmetic cannot treat that as a timeout. */
   now = millis();
-  screenRelayPoll(now);
   if (screenOtaActive()) {
     // Heartbeats are intentionally suspended while the raw owner is active.
     screenMedia.seen = screenMedia.ping = now;
@@ -968,6 +967,14 @@ static void screenMediaPoll(uint32_t now) {
       screenMediaFallback();
     return;
   }
+  if (!strcmp(screenImage.state,"staged_verified") || screenInstallPending()) {
+    // Do not send media PINGs or baud probes during the committed install.
+    if(screenInstallPending() && screenMedia.rate!=115200 &&
+       ((screenGuard.operation==GUARD_INSTALL && !strcmp(screenGuard.state,"complete")) ||
+        uint32_t(now-screenMedia.seen)>10000))screenMediaFallback();
+    return;
+  }
+  screenRelayPoll(now);
   if (!screenMedia.session)
     return;
   /* A confirmed restart returns the MCU UART to its boot rate. Follow the

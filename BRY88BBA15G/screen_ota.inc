@@ -203,7 +203,8 @@ static bool screenOtaCommand(const String &cmd, const String &arg) {
       screenSend("+end_ota:" + screenHex(screenImage.md5, 16) + "\r\n");
     screenImage.active = false;
     screenImage.state = screenImage.bootstrap ? "factory_installing" : "staged_verified";
-    if (screenImage.bootstrap) screenImage.deadline = millis() + 240000;
+    screenImage.deadline = millis() + (screenImage.bootstrap ? 240000u : 180000u);
+    screenOtaTraceMark("staged_verified");
     invalidateBusinessStatusCache();
     return true;
   }
