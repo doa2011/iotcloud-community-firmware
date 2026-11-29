@@ -37,6 +37,7 @@ static void screenWeatherLanguageChanged(){languageChanges++;}
 static bool screenFontBusy();
 #include "screen_appearance.inc"
 #include "screen_font.inc"
+#include "screen_sense.inc"
 static std::vector<uint8_t> payload(){uint8_t p[SCREEN_LINK_CHUNK];size_t n=sizeof(p);uint32_t session,seq;assert(screen_link_decode((const char*)sent.data(),sent.size()-2,&session,&seq,p,&n));return {p,p+n};}
 int main(){
  screenBridge.send=brySend;screenBridge.extended=true;screenBridge.session=17;screenBridge.capabilities=SCREEN_CAP_APPEARANCE|SCREEN_CAP_WALLPAPER;
@@ -99,6 +100,7 @@ int main(){
  scene_put32(font+28,scene_crc32(font,28));
  params.clear();params["header"]=screenBase64(font,32);
  auto fontCall=[&](const char *action){out.clear();return screenFontCommand(String(action),params.as<JsonObjectConst>(),out.to<JsonObject>());};
+ screenSense.pending=true;assert(screenFontBusy());assert(!strcmp(fontCall("screen.font.begin"),"busy"));screenSense.pending=false;
  screenWallpaper.active=true;assert(!strcmp(fontCall("screen.font.begin"),"busy"));screenWallpaper.active=false;
  screenImage.active=true;assert(!strcmp(fontCall("screen.font.begin"),"busy"));screenImage.active=false;
  assert(!strcmp(fontCall("screen.font.begin"),"ok"));assert(screenFont.pending&&payload()[0]==SCREEN_MSG_FONT);
@@ -116,5 +118,8 @@ int main(){
  fa[3]=RESOURCE_READY;scene_put32(fa+4,screenFont.request);scene_put32(fa+12,123);scene_put32(fa+16,1);screenFontReceive(fa,20);
  assert(!screenFontBusy()&&screenFont.crc==123&&screenFont.generation==1);
  screenBridge.session++;screenFontReceive(fa,20);screenFontPoll(ms);assert(!screenFont.have&&!screenFont.active);
+ screenBridge.capabilities|=SCREEN_CAP_SENSE_INSTALL;screenSensePoll(ms);
+ params.clear();out.clear();assert(!strcmp(screenSenseCommand(String("screen.sense.get"),params.as<JsonObjectConst>(),out.to<JsonObject>()),"ok"));assert(screenSenseBusy());
+ uint8_t sa[20]={0x3a,1,0,0};scene_put32(sa+4,screenSense.request);screenSenseReceive(sa,20);assert(!screenSenseBusy());
 
 }
