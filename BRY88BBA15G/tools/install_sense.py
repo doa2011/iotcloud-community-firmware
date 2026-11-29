@@ -8,12 +8,12 @@ power, stop album/camera and other resource/OTA jobs before installation.
 import argparse
 import base64
 import getpass
+import json
 import os
 import struct
 import time
 import zlib
 from pathlib import Path
-from backup_screen_boot import Device
 
 def b64(p):
     return base64.b64encode(p).decode()
@@ -70,17 +70,81 @@ def wait(device,receipt):
 def command(device,op,params=None):
     return wait(device,device.command("screen.sense."+op,params))
 
+def sense_home_compatible(data):
+    """Mirror the MCU's five-widget Sense homepage gate (SCN3)."""
+    if len(data)!=9520 or data[:4]!=b"SCN3" or not 1<=data[8]<=8 or data[9]>32:
+        raise ValueError("invalid SCN3 layout")
+    if data[16]!=1:
+        return False
+    expected={(1,0,0,0,0,4,2,0), (5,6,0,0,2,4,1,0),
+              (2,1,2,0,3,4,1,0), (4,1,0,0,4,4,1,0),
+              (3,1,3,0,5,4,1,0)}
+    actual=[]
+    for i in range(data[9]):
+        at=304+i*288
+        ident,page,kind,binding,x,y,w,h,source=struct.unpack_from("<H8B",data,at)
+        if page!=0:
+            continue
+        if data[at+83] or (kind==1 and data[at+82]):
+            return False
+        # The MCU ignores clock/weather binding.
+        actual.append((ident,kind,binding if kind==1 else 0,x,y,w,h,source))
+    return len(actual)==5 and set(actual)==expected
+
+def read_layout(device):
+    data=bytearray()
+    revision=crc=None
+    while len(data)<9520:
+        part=device.command("screen.layout.get", {"offset":len(data),"limit":512})
+        if part.get("total")!=9520 or part.get("offset")!=len(data):
+            raise ValueError("unexpected layout chunk")
+        if revision is None:
+            revision,crc=part["revision"],part["crc"]
+        if part["revision"]!=revision or part["crc"]!=crc:
+            raise RuntimeError("layout changed during check")
+        chunk=base64.b64decode(part["bytes"],validate=True)
+        if not chunk or len(chunk)>min(512,9520-len(data)):
+            raise ValueError("invalid layout chunk length")
+        data.extend(chunk)
+    if zlib.crc32(data)!=crc or struct.unpack_from("<I",data,4)[0]!=revision:
+        raise ValueError("layout CRC or revision mismatch")
+    return data
+
+def preflight(device):
+    state=query(device)
+    if state.get("state")=="pending":
+        state=wait(device,state)
+    result={"sense":state}
+    if state.get("supported"):
+        result["sense_home_compatible"]=sense_home_compatible(read_layout(device))
+    return result
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--url",required=True)
-    ap.add_argument("--pack",type=Path,required=True)
-    ap.add_argument("--confirm-install",action="store_true",required=True)
+    ap.add_argument("--url")
+    ap.add_argument("--pack",type=Path)
+    mode=ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--confirm-install",action="store_true")
+    mode.add_argument("--check",action="store_true",help="Query capability and saved homepage; never write NOR")
+    mode.add_argument("--validate-only",action="store_true",help="Validate a local pack without contacting the device")
     args=ap.parse_args()
-    data=args.pack.read_bytes()
-    validate(data)
+    if (args.confirm_install or args.validate_only) and not args.pack:
+        ap.error("--pack is required")
+    if not args.validate_only and not args.url:
+        ap.error("--url is required")
+    data=args.pack.read_bytes() if args.pack else None
+    if data is not None:
+        validate(data)
+        print("Valid pack:",len(data),"bytes, CRC32",f"{zlib.crc32(data):08x}")
+    if args.validate_only:
+        return
+    from backup_screen_boot import Device
     if not os.environ.get("IOTCLOUD_AUTH"):
         os.environ["IOTCLOUD_AUTH"]="admin:"+getpass.getpass("G3 admin password: ")
     dev=Device(args.url)
+    if args.check:
+        print(json.dumps(preflight(dev),indent=2,ensure_ascii=False))
+        return
     state=query(dev)
     if not state.get("supported"):
         raise RuntimeError("Update ESP32 then MCU to matching Sense installer firmware")
