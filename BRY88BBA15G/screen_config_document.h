@@ -1,6 +1,7 @@
 #pragma once
 #include <ArduinoJson.h>
 #include <cstring>
+#include "screen_album_policy.h"
 extern "C" {
 #include "protocol/services.h"
 }
@@ -17,9 +18,10 @@ static bool screenConfigStartupAuto(JsonObjectConst doc,bool &enabled) {
 static size_t screenConfigCapacity(const JsonDocument &weather,
                                    const JsonDocument &settings,
                                    const reminder_schedule &schedule,
-                                   const reminder_notice *notices) {
-  size_t capacity = JSON_OBJECT_SIZE(11) + weather.memoryUsage() +
-                    settings.memoryUsage();
+                                   const reminder_notice *notices,
+                                   const ScreenAlbumPolicy &album) {
+  size_t capacity = JSON_OBJECT_SIZE(12) + JSON_OBJECT_SIZE(7) +
+                    weather.memoryUsage() + settings.memoryUsage();
   for (const auto &r : schedule.rules)
     if (r.id)
       capacity += JSON_ARRAY_SIZE(1) + JSON_OBJECT_SIZE(10) +
@@ -38,6 +40,7 @@ static void screenConfigFields(Object &doc, const char *layout,
                                  const JsonDocument &settings,
                                  const reminder_schedule &schedule,
                                  const reminder_notice *notices,
+                                 const ScreenAlbumPolicy &album,
                                  const char *policy = nullptr, const char *appearance = nullptr,
                                  bool startupAuto = true) {
   doc["schema"] = 2;
@@ -47,6 +50,7 @@ static void screenConfigFields(Object &doc, const char *layout,
   if (appearance) doc["appearance"] = appearance;
   doc["weather"] = weather;
   doc["settings"] = settings;
+  screenAlbumPolicyToJson(doc.createNestedObject("album"), album);
   doc["timezone"] = schedule.timezone;
   doc["wake"] = schedule.wake;
   JsonArray rules = doc.createNestedArray("rules"),
@@ -83,10 +87,11 @@ static bool screenConfigDocument(JsonDocument &doc, const char *layout,
                                  const JsonDocument &settings,
                                  const reminder_schedule &schedule,
                                  const reminder_notice *notices,
+                                 const ScreenAlbumPolicy &album,
                                  const char *policy = nullptr, const char *appearance = nullptr,
                                  bool startupAuto = true) {
   screenConfigFields(doc, layout, weather, settings, schedule, notices,
-                     policy, appearance, startupAuto);
+                     album, policy, appearance, startupAuto);
   return !doc.overflowed();
 }
 
