@@ -1091,7 +1091,7 @@ static void screenMediaPoll(uint32_t now) {
                (!screenAlbumPolicyRetryAt ||
                 (int32_t)(now - screenAlbumPolicyRetryAt) >= 0)) {
       uint8_t policy[8] = {MEDIA_ALBUM_MODE_POLICY,
-                           screenAlbumPolicy.above_schedule ? 1u : 0u,
+                           static_cast<uint8_t>(screenAlbumPolicy.above_schedule ? 1 : 0),
                            screenAlbumPolicy.brightness,
                            screenAlbumPolicy.exit_mask,
                            static_cast<uint8_t>(screenAlbumPolicy.external_minutes),
