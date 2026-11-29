@@ -175,3 +175,5 @@ target_compile_options(test_jpeg_upload PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 add_test(NAME jpeg_upload COMMAND test_jpeg_upload)
 
 add_test(NAME sense_preflight COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sense_preflight.py)
+
+add_test(NAME g3_custom_catalog COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ota/test_g3_catalog.py)
