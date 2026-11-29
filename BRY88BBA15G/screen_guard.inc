@@ -3,6 +3,7 @@
 struct ScreenGuard {
   bool activation = false;
   bool linkReset = false;
+  uint32_t linkResetAt = 0;
   uint32_t exported = 0;
   uint32_t session = 0, sequence = 0, seen = 0, remaining = 0;
   uint32_t inheritedControl = 0, inheritedReset = 0, inheritedClock = 0,
@@ -147,11 +148,22 @@ static bool screenGuardAnnounce(const String &arg) {
   screenGuard.resetStatus = status;
   screenRecovering = mode != 0;
   if(changed && screenOtaPowerLeaseActive())screenOtaTraceMark("guard_announce");
-  // The boot reset can arrive before the MCU starts its normal UART owner.
-  // Re-establish the link once its normal-service announcement is received.
-  if (!mode && !screenGuard.linkReset && !screenOtaActive()) {
-    if (screenBridge.extended || screenSend("\r\n+screen_link_reset:1\r\n"))
+  // A normal Guard announcement can precede install confirmation. Business
+  // replies are still blocked by the OTA lease then, so do not consume the
+  // link-reset attempt until that lease is released. Retry a missed handshake
+  // at bounded intervals, stopping as soon as capabilities are established.
+  if (!mode && !screenOtaPowerLeaseActive()) {
+    if (screenBridge.extended) {
       screenGuard.linkReset = true;
+      screenGuard.linkResetAt = millis();
+    } else if (!screenGuard.linkReset ||
+               uint32_t(millis() - screenGuard.linkResetAt) >= 5000) {
+      if (screenSend("\r\n+screen_link_reset:1\r\n")) {
+        screenGuard.linkReset = true;
+        screenGuard.linkResetAt = millis();
+        screenOtaTraceMark("business_link_reset");
+      }
+    }
   }
   // The MCU repeats this heartbeat every five seconds. Keep the leased
   // publication readable unless its session or recovery state changed.

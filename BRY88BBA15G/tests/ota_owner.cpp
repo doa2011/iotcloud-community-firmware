@@ -154,8 +154,9 @@ static void testLinkReset() {
   assert(screenGuardAnnounce(normal) && toMcu.empty());
   assert(invalidations == invalidated && refreshes == ++refreshed);
   testMillis += 15000;
-  assert(screenGuardAnnounce(normal) && toMcu.empty());
+  assert(screenGuardAnnounce(normal) && toMcu == "\r\n+screen_link_reset:1\r\n");
   assert(invalidations == ++invalidated && refreshes == refreshed);
+  toMcu.clear();
   screenGuard = {};
   screenBridge.extended = true;
   assert(screenGuardAnnounce(normal) && screenGuard.linkReset && toMcu.empty());
@@ -194,10 +195,22 @@ static void testLinkReset() {
   assert(invalidations == ++invalidated);
   assert(screenGuardImageAnnounce(image) && screenInstallPending());
   assert(invalidations == ++invalidated);
-  assert(screenGuardAnnounce("3 87654321 0 0 30000 00000403 00001400 00003001 00000000"));
+  toMcu.clear();
+  const char *newNormal = "3 87654321 0 0 30000 00000403 00001400 00003001 00000000";
+  assert(screenGuardAnnounce(newNormal) && toMcu.empty() && !screenGuard.linkReset);
   assert(invalidations == ++invalidated);
   assert(!screenInstallPoll(testMillis) && !strcmp(screenImage.state, "installed"));
   assert(invalidations == ++invalidated && !screenOtaPowerLeaseActive());
+  assert(screenGuardAnnounce(newNormal) && toMcu == "\r\n+screen_link_reset:1\r\n");
+  ++refreshed;
+  toMcu.clear();
+  assert(screenGuardAnnounce(newNormal) && toMcu.empty());
+  ++refreshed;
+  screenBridge.extended = true;
+  testMillis += 5000;
+  assert(screenGuardAnnounce(newNormal) && toMcu.empty());
+  ++refreshed;
+  screenBridge.extended = false;
   /* Errors emitted after end_ota must be retained and release the install
    * lease only after the MCU explicitly reports a failed handoff. */
   screenImage.active = false;
@@ -221,7 +234,7 @@ static void testLinkReset() {
   toMcu.clear();
   screenGuard = {};
   screenImage.state = "empty";
-  testMillis -= 15000;
+  testMillis -= 20000;
 }
 static unsigned screenHead, screenTail;
 static struct { String wire; } screenQueue[12];
