@@ -668,13 +668,13 @@ int main(int argc, char **argv) {
   guard.restart=restartGuard;
   assert(screenOtaCommand("screen_recovery",
       "3 87654321 0 3 0 00000000 00000000 00000000 00000000"));
-  status.clear();
-  status.to<JsonObject>()["unexpected"]=true;
-  assert(!strcmp(screenRecoveryRestart(status.as<JsonObjectConst>(),
-      status.to<JsonObject>()),"invalid_params"));
-  status.clear();
-  assert(!strcmp(screenRecoveryRestart(status.as<JsonObjectConst>(),
-      status.to<JsonObject>()),"accepted"));
+  DynamicJsonDocument invalidParams(64), invalidReply(128);
+  invalidParams["unexpected"]=true;
+  assert(!strcmp(screenRecoveryRestart(invalidParams.as<JsonObjectConst>(),
+      invalidReply.to<JsonObject>()),"invalid_params"));
+  DynamicJsonDocument restartParams(64), restartReply(128);
+  assert(!strcmp(screenRecoveryRestart(restartParams.as<JsonObjectConst>(),
+      restartReply.to<JsonObject>()),"accepted"));
   pump(m);
   assert(restartCalls==1 && guard.forced);
   assert(!strcmp(screenGuard.state,"complete") && screenGuard.operation==GUARD_RESTART);
