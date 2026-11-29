@@ -40,6 +40,7 @@ static void screenConfigBackupRuntimeReset() {
   screenSyncStep = screenSyncDeadline = screenSyncRetryAt = 0;
   screenSyncError = "";
   screenPolicyAck = screenPolicySentAt = screenPolicySession = 0;
+  screenAlbumPolicyAppliedSession = screenAlbumPolicyRetryAt = 0;
   screenPolicyError = "";
   screenAppearanceAck = screenAppearanceSession = screenAppearanceSentAt = 0;
   screenAppearanceAttempts = 0;
@@ -67,6 +68,7 @@ static bool screenConfigBackupSnapshotApply(bool persist) {
   screenScene = old.scene;
   screenDisplayPolicy = old.policy;
   screenAppearance = old.appearance;
+  screenAlbumPolicy = old.album;
   screenSchedule = old.schedule;
   memcpy(screenNotices, old.notices, sizeof(screenNotices));
   screenStartupAuto = screenBackupSnapshot->startupAuto;
@@ -126,11 +128,11 @@ static bool screenConfigBackupCapture(JsonObject parent) {
   JsonObject doc = parent.createNestedObject("screen");
   if (doc.isNull()) return false;
   screenConfigFields(doc, "", screenWeatherConfig, screenSavedSettings,
-      screenSchedule, screenNotices, "", "", screenStartupAuto);
+      screenSchedule, screenNotices, screenAlbumPolicy, "", "", screenStartupAuto);
   doc["layout"] = layout;
   doc["policy"] = policy;
   doc["appearance"] = appearance;
-  if (doc.size() != 11 ||
+  if (doc.size() != 12 ||
       !doc["layout"].is<const char *>() ||
       !doc["policy"].is<const char *>() ||
       !doc["appearance"].is<const char *>() ||
@@ -215,7 +217,7 @@ static const char *screenConfigBackupRestore(DynamicJsonDocument &envelope, Stri
   JsonObjectConst backup = envelope["screen"].as<JsonObjectConst>();
   if (!screenStoreAvailable || !screenStoreMutex)
     return "storage_error";
-  if (backup.size() != 11 || backup["schema"] != 2 ||
+  if ((backup.size() != 11 && backup.size() != 12) || backup["schema"] != 2 ||
       !backup["startup_auto_resume"].is<bool>() ||
       !backup["layout"].is<const char *>() ||
       !backup["policy"].is<const char *>() ||
@@ -342,6 +344,9 @@ static const char *screenConfigBackupRestore(DynamicJsonDocument &envelope, Stri
     next->notices[index++] = r;
   }
 
+  if (backup.containsKey("album") &&
+      !screenAlbumPolicyFromJson(backup["album"], next->album))
+    return "invalid_backup";
   const bool startupAuto = backup["startup_auto_resume"].as<bool>();
   // Every field has been validated and copied. The device config candidate
   // is also owned by the caller. Release the complete input JSON now.
@@ -354,6 +359,7 @@ static const char *screenConfigBackupRestore(DynamicJsonDocument &envelope, Stri
   screenConfigRestoreExchange(screenScene, next->scene);
   screenConfigRestoreExchange(screenDisplayPolicy, next->policy);
   screenConfigRestoreExchange(screenAppearance, next->appearance);
+  screenConfigRestoreExchange(screenAlbumPolicy, next->album);
   screenConfigRestoreExchange(screenSchedule, next->schedule);
   screenConfigRestoreExchange(screenNotices, next->notices);
   screenBackupSnapshot->state = std::move(next);
