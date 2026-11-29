@@ -3,16 +3,17 @@
 static const char *screenUpdateStart(JsonObjectConst params) {
   String mode = params["mode"] | "";
   bool bootstrap = mode == "factory-bootstrap";
-  if ((mode != "stage" && !bootstrap) ||
+  const bool liveRepair = mode == "stage-live-repair";
+  if ((mode != "stage" && !bootstrap && !liveRepair) ||
       !screenFields(params, "|mode||sha256|") ||
-      params.size() != (bootstrap ? 2u : 1u))
+      params.size() != ((bootstrap || liveRepair) ? 2u : 1u))
     return "invalid_params";
   if (screenJpegBusy.load() || screenUploadBusy || screenWallpaper.active || screenWallpaper.pending || screenFontBusy())
     return "busy";
   screenImportArtifact();
   if (!screenImage.valid)
     return "not_ready";
-  if (screenOtaPrepare.phase || screenImage.active || screenInstallPending())
+  if (screenOtaPowerLeaseActive())
     return "busy";
   if (bootstrap) {
     if (screenGuardAvailable() ||
@@ -21,13 +22,18 @@ static const char *screenUpdateStart(JsonObjectConst params) {
       return "invalid_firmware";
   } else if (!screenGuardAvailable())
     return "not_ready";
+  if (liveRepair && (screenGuard.mode || !screenGuard.activation ||
+      !params["sha256"].is<const char *>() ||
+      String(params["sha256"].as<const char *>()) != screenHex(screenImage.sha, 32) ||
+      !screenLiveRepairIdentity(screenGuard.imageMd5,screenHex(screenImage.sha,32))))
+    return "invalid_firmware";
   if (!screenStoreMutex || xSemaphoreTake(screenStoreMutex, 0) != pdTRUE)
     return "busy";
   if (!screenImageVerify()) {
     xSemaphoreGive(screenStoreMutex);
     return "invalid_firmware";
   }
-  const bool prepare = !bootstrap;
+  const bool prepare = !bootstrap && !liveRepair;
   const bool reset = prepare && screenGuard.mode == 0;
   portENTER_CRITICAL(&screenImageMux);
   screenImage.active = !prepare;
@@ -41,6 +47,7 @@ static const char *screenUpdateStart(JsonObjectConst params) {
   xSemaphoreGive(screenStoreMutex);
   screenImage.pending = false;
   screenImage.bootstrap = bootstrap;
+  screenLiveRepair = liveRepair;
   screenImage.installSession = screenGuard.session;
   screenImage.offset = 0;
   screenOtaError = "";
@@ -82,8 +89,14 @@ static const char *screenUpdateStart(JsonObjectConst params) {
     target["device_type"] = "SENSOR3_MCU";
     target["to_version"] = "SV.99.00.01.00";
     sent = screenDelivery(screenRoot() + "/mqtt/service/ota", request, 0);
-  } else
-    sent = screenSend("+screen_recover:1\r\n");
+  } else {
+    if (!screenGuardAvailable() || !screenLiveRepairMode()) {
+      screenImage.active=false;screenImage.state="install_failed";screenOtaError="live_repair_session_changed";
+      return "not_ready";
+    }
+    screenOtaTraceMark("live_repair_stage_request");
+    sent = screenSend("\r\n+screen_recover:1\r\n");
+  }
   if (!sent) {
     screenImage.active = false;
     return "busy";

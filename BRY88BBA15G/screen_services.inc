@@ -785,7 +785,7 @@ static void screenServicesPoll(uint32_t now) {
   }
   // A verified stage remains exclusively owned until install/cancel/expiry.
   if (!strcmp(screenImage.state,"staged_verified")) {
-    if(screenOtaErrorText()[0] || screenGuard.session!=screenImage.installSession || !screenGuard.mode ||
+    if(screenOtaErrorText()[0] || screenGuard.session!=screenImage.installSession || (screenLiveRepair ? !screenLiveRepairMode() : !screenGuard.mode) ||
        (int32_t)(now-screenImage.deadline)>=0) {
       screenOtaTraceMark("stage_invalidated");
       screenOtaError="staged_session_lost_or_expired";
@@ -816,6 +816,12 @@ static void screenServicesPoll(uint32_t now) {
     if (screenGuard.session != screenImage.installSession && screenGuard.mode == 1)
       screenStartupPoll(now, false);
     return;
+  }
+  if (screenImage.active && !screenImage.bootstrap && screenGuard.session!=screenImage.installSession) {
+    screenOtaTraceMark("transfer_session_changed");
+    screenOtaError="maintenance_session_changed";
+    screenImage.active=screenImage.pending=false;screenImage.state="install_failed";
+    invalidateBusinessStatusCache();
   }
   if (screenImage.active && (int32_t)(now - screenImage.deadline) >= 0) {
     screenOtaTraceMark(screenImage.offset ? "transfer_timeout" : "zero_byte_timeout");

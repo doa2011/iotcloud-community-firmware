@@ -255,6 +255,9 @@ static void testUpdateStart() {
   JsonObject params = doc.to<JsonObject>();
   params["mode"] = "factory-bootstrap";
   params["sha256"] = screenHex(screenImage.sha, 32);
+  assert(screenLiveRepairIdentity("1944de2999b5433f27ce3137e404c9ca",String("943ab85e98f070eadceccd63236ec0e421dd4c87c07243cd735a0f8db20bf3a7")));
+  assert(!screenLiveRepairIdentity("bad",String("943ab85e98f070eadceccd63236ec0e421dd4c87c07243cd735a0f8db20bf3a7")));
+  assert(!screenLiveRepairIdentity("1944de2999b5433f27ce3137e404c9ca",String("bad")));
   /* A complete application has no recovery-only feature marker. No original
    * version string or boot-export record participates in this start path. */
   assert(screenImage.features == 0 && !screenGuardAvailable());
@@ -336,6 +339,17 @@ static void testUpdateStart() {
   assert(!screenOtaPrepare.phase && !screenImage.active &&
          !strcmp(screenOtaErrorText(), "maintenance_not_held"));
   screenOtaError = ""; toMcu.clear();
+  assert(screenGuardAnnounce("3 12345678 0 0 0 00000000 00000000 00000000 00000000"));
+  screenImage.installSession=screenGuard.session;
+  assert(screenGuardImageAnnounce("1 1944de2999b5433f27ce3137e404c9ca"));
+  assert(!screenLiveRepairMode());
+  screenLiveRepair=true;
+  assert(screenLiveRepairMode());
+  params["mode"]="stage-live-repair";params["sha256"]=screenHex(screenImage.sha,32);
+  assert(!strcmp(screenUpdateStart(params),"invalid_firmware")); // not the exact repair image
+  assert(screenGuardAnnounce("3 98765432 0 0 0 00000000 00000000 00000000 00000000"));
+  assert(!screenLiveRepairMode());
+  screenLiveRepair=false;
   screenGuard = {};
   screenRecovering = false;
 }

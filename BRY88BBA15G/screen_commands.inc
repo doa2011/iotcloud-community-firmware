@@ -600,7 +600,7 @@ static __attribute__((noinline)) const char *screenLegacyServicesCommand(
       return "invalid_params";
     if (String(params["sha256"].as<const char *>()) != screenHex(screenImage.sha, 32))
       return "invalid_firmware";
-    if (!screenGuardAvailable() || !screenGuard.activation || !screenGuard.mode ||
+    if (!screenGuardAvailable() || !screenGuard.activation || (screenLiveRepair ? !screenLiveRepairMode() : !screenGuard.mode) ||
         screenGuard.session != screenImage.installSession || screenOtaErrorText()[0] ||
         strcmp(screenImage.state, "staged_verified"))
       return "not_ready";

@@ -18,6 +18,16 @@ struct ScreenGuard {
   const char *state = "unavailable";
 };
 static ScreenGuard screenGuard;
+// Explicit one-time repair for the MCU build that accesses uninitialized SDRAM in recovery.
+static bool screenLiveRepair=false;
+static bool screenLiveRepairIdentity(const char *running, const String &target) {
+  return !strcmp(running,"1944de2999b5433f27ce3137e404c9ca") &&
+      target=="943ab85e98f070eadceccd63236ec0e421dd4c87c07243cd735a0f8db20bf3a7";
+}
+static bool screenLiveRepairMode() {
+  return screenLiveRepair && !screenGuard.mode && screenGuard.session==screenImage.installSession &&
+      !strcmp(screenGuard.imageMd5,"1944de2999b5433f27ce3137e404c9ca");
+}
 /* Preparation is separate from the raw UART owner: Guard must remain usable. */
 static struct {
   unsigned phase = 0; // 1: wait for reset session, 2: wait for NOR ACK
