@@ -1,7 +1,7 @@
 #pragma once
 #include <ArduinoJson.h>
 #include <cstring>
-#include "screen_album_policy.h"
+#include "screen_album_policy_json.h"
 extern "C" {
 #include "protocol/services.h"
 }
