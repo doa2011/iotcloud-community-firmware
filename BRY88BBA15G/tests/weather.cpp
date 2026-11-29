@@ -31,6 +31,13 @@ int main() {
   bry::weatherWire(w, p);
   screen_weather received = {};
   assert(weather_receive(&received, p, sizeof(p), 123));
+  assert(received.icon==0);
+  w.icon=4;
+  bry::weatherWire(w,p,true);
+  assert((p[1]>>4)==4 && weather_receive(&received,p,sizeof(p),123));
+  assert(received.icon==4 && received.fields==w.fields);
+  bry::weatherWire(w,p,false);
+  assert((p[1]>>4)==0 && weather_receive(&received,p,sizeof(p),123) && received.icon==0);
   assert(received.ttl == 1800000 &&
          !strcmp(received.days[0].date, "2026-11-05") &&
          received.days[0].low == 10 && received.days[0].high == 24 &&

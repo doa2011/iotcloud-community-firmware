@@ -329,6 +329,7 @@ static void screenWeatherWorker(void *argument) {
                                      result.value)) {
       result.valid = true;
       result.stockCode = bry::weatherStockCode(job->provider, doc.as<JsonVariantConst>());
+      result.value.icon = result.stockCode;
       if (!result.value.observed)
         result.value.observed = time(nullptr);
       if (job->label[0])
@@ -399,7 +400,7 @@ static void screenWeatherPoll(uint32_t now) {
     outgoing.ttl -=
         now - screenWeather.at; // Replays must retain the original expiry.
     uint8_t p[353];
-    bry::weatherWire(outgoing, p);
+    bry::weatherWire(outgoing, p, (screenBridge.capabilities & SCREEN_CAP_WEATHER_ICON) != 0);
     if (outgoing.ttl >= 1000 &&
         bry_bridge_send(&screenBridge, p, sizeof(p), SCREEN_CAP_SERVICES)) {
       screenWeatherSentSession = screenBridge.session;

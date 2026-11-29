@@ -453,6 +453,8 @@ static void screenLoad() {
               !screenUnbase64(doc["layout"], layout.get(), SCENE_BYTES, n) ||
               !scene_decode(&screenScene, layout.get(), n))
             screenConfigLoadError = "invalid_layout";
+          else
+            scene_home_migrate(&screenScene);
         }
         uint8_t policyBytes[DISPLAY_POLICY_BYTES];
         if (!doc["policy"].isNull() &&
