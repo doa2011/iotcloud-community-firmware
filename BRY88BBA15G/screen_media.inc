@@ -226,13 +226,8 @@ static void screenMediaPacket(void *, unsigned channel, uint32_t session,
       if(!p[1] && p[0]==MEDIA_ALBUM_CLEAR)screenMedia.albumId=0;
       if(!p[1] && p[0]==MEDIA_CANCEL)screenMediaAlbumForget(screenMedia.lastId);
       if (p[0] == MEDIA_ALBUM_MODE_POLICY) {
-        if (!p[1]) {
-          screenAlbumPolicyAppliedSession = screenMedia.session;
-          screenAlbumPolicyRetryAt = 0;
-        } else {
-          screenAlbumPolicyAppliedSession = 0;
-          screenAlbumPolicyRetryAt = millis() + 3000;
-        }
+        screenAlbumPolicyAppliedSession = 0;
+        screenAlbumPolicyRetryAt = millis() + (p[1] ? 3000 : 5000);
       }
       if (p[0] == MEDIA_STREAM_CONFIG)
         screenMedia.configuredSession = screenMedia.session;
@@ -1086,6 +1081,28 @@ static void screenMediaPoll(uint32_t now) {
     media_put32(p + 1, screenMedia.client);
     screenMediaWrite(MEDIA_LINK, 0, p, screenMedia.snapshot[31]>=6?6:5);
     screenMedia.ping = now;
+  }
+  if (!screenMedia.pending && screenMediaAvailable() &&
+      screenMedia.albumStatusKnown && screenMedia.snapshot[31] >= 6) {
+    if (screenMediaAlbumPolicyMatchesStatus()) {
+      screenAlbumPolicyAppliedSession = screenMedia.session;
+      screenAlbumPolicyRetryAt = 0;
+    } else if (screenAlbumPolicyAppliedSession != screenMedia.session &&
+               (!screenAlbumPolicyRetryAt ||
+                (int32_t)(now - screenAlbumPolicyRetryAt) >= 0)) {
+      uint8_t policy[8] = {MEDIA_ALBUM_MODE_POLICY,
+                           screenAlbumPolicy.above_schedule ? 1u : 0u,
+                           screenAlbumPolicy.brightness,
+                           screenAlbumPolicy.exit_mask,
+                           static_cast<uint8_t>(screenAlbumPolicy.external_minutes),
+                           static_cast<uint8_t>(screenAlbumPolicy.external_minutes >> 8),
+                           static_cast<uint8_t>(screenAlbumPolicy.battery_minutes),
+                           static_cast<uint8_t>(screenAlbumPolicy.battery_minutes >> 8)};
+      StaticJsonDocument<64> reply;
+      const char *code = screenMediaSubmit(policy, sizeof(policy),
+                                           reply.to<JsonObject>());
+      screenAlbumPolicyRetryAt = now + (!strcmp(code, "accepted") ? 5000 : 1000);
+    }
   }
   if (screenMedia.pending) {
     if (!screenMedia.sent || uint32_t(now - screenMedia.sent) > 1500) {
