@@ -124,6 +124,44 @@ static __attribute__((noinline)) const char *screenLegacyServicesCommand(
     data["bytes"] = screenBase64(bytes, n);
     return "ok";
   }
+  // Reset from the firmware's shared scene_defaults, never from browser data.
+  // The expected revision protects edits saved by another client.
+  if (action == "screen.layout.defaults.restore") {
+    if (params.size()!=1 || !params["revision"].is<uint32_t>() ||
+        params["revision"].as<uint32_t>()!=screenScene.revision ||
+        screenScene.revision==UINT32_MAX) return "invalid_params";
+    if (!(screenBridge.capabilities & SCREEN_CAP_SCENE_V3)) return "unsupported";
+    screenLayoutUpload.expire(millis());
+    if (screenLayoutUpload.active() || screenWeatherBusy || screenImage.active ||
+        screenRecovering || screenUploadBusy || screenFontBusy() ||
+        screenWallpaper.active || screenWallpaper.pending) return "busy";
+    std::unique_ptr<screen_scene> previous(new(std::nothrow) screen_scene(screenScene));
+    if (!previous) return "busy";
+    scene_defaults(&screenScene);
+    screenScene.revision=previous->revision+1;
+    if (!scene_validate(&screenScene)) {
+      screenScene=*previous;return "invalid_params";
+    }
+    for(unsigned i=0;i<screenScene.count;i++) {
+      const auto &item=screenScene.item[i];
+      if ((scene_requires_compact(&item) &&
+           !(screenBridge.capabilities & SCREEN_CAP_COMPACT_WIDGETS)) ||
+          (item.type==SC_IMAGE && !(screenBridge.capabilities & SCREEN_CAP_IMAGE))) {
+        screenScene=*previous;return "unsupported";
+      }
+    }
+    display_policy previousPolicy=screenDisplayPolicy;
+    screenPolicyRemap(*previous,screenScene);
+    if (!screenSave()) {
+      screenScene=*previous;screenDisplayPolicy=previousPolicy;
+      return "storage_error";
+    }
+    screenSyncStep=0;screenSyncDeadline=0;screenSyncRetryAt=0;
+    screenSyncError="";screenSceneAck=0;
+    invalidateBusinessStatusCache();
+    data["revision"]=screenScene.revision;
+    return "accepted";
+  }
   if (action == "screen.layout.begin") {
     if (params.size() != 3 || !screenFields(params, "|revision||total||crc|") ||
         !params["revision"].is<uint32_t>() || !params["total"].is<unsigned>() ||
