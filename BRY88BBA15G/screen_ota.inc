@@ -6,7 +6,7 @@ static uint8_t screenArtifactHeader[BRY_IMAGE_HEADER_BYTES];
 static portMUX_TYPE screenImageMux = portMUX_INITIALIZER_UNLOCKED;
 static bool screenOtaActive() { return screenImage.active; }
 static bool screenOtaCommandAllowed(const String &cmd) {
-  return !screenOtaActive() || cmd == "bin_summary" || cmd == "start_ota" ||
+  return !screenOtaPowerLeaseActive() || cmd == "bin_summary" || cmd == "start_ota" ||
          cmd == "download_bin" || cmd == ">" || cmd == "end_ota" ||
          cmd == "cancel_ota" || cmd == "screen_ota_error" ||
          cmd == "screen_image" || cmd == "screen_recovery";
@@ -25,7 +25,7 @@ static void screenOtaReplyError(const String &cmd, unsigned error) {
  * replay between download_bin metadata and the raw packet corrupts the MCU's
  * length-driven receiver. Business writers must retry after OTA. */
 static bool screenBusinessSend(const char *bytes, size_t size) {
-  return size <= 3072 && !screenImage.active &&
+  return size <= 3072 && !screenOtaPowerLeaseActive() &&
          screenUartWrite((const uint8_t *)bytes, size) == size;
 }
 static String screenHex(const uint8_t *p, size_t n) {
@@ -92,7 +92,8 @@ static void screenImportArtifact() {
 }
 static bool screenOtaCommand(const String &cmd, const String &arg) {
   if (cmd == "screen_ota_error") {
-    if (screenImage.active && !screenOtaError.length() && arg.length() <= 128) screenOtaError = arg;
+    if (screenOtaPowerLeaseActive() && !screenOtaError.length() && arg.length() <= 128)
+      screenOtaError = arg;
     return true;
   }
   if (cmd == "screen_image")
@@ -202,6 +203,9 @@ static bool screenOtaCommand(const String &cmd, const String &arg) {
       screenSend("+end_ota:" + screenHex(screenImage.md5, 16) + "\r\n");
     screenImage.active = false;
     screenImage.state = screenImage.bootstrap ? "factory_installing" : "staged_verified";
+    screenImage.deadline = millis() + (screenImage.bootstrap ? 240000u : 180000u);
+    screenOtaTraceMark("staged_verified");
+    invalidateBusinessStatusCache();
     return true;
   }
   screenImage.active = false;

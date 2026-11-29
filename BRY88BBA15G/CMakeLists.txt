@@ -20,7 +20,10 @@ if(SCREEN_MCU_SOURCE)
  add_executable(test_screen_link tests/link.c
   ${SCREEN_MCU_SOURCE}/src/runtime.c ${SCREEN_MCU_SOURCE}/src/model.c ${SCREEN_MCU_SOURCE}/src/display.c
   ${SCREEN_MCU_SOURCE}/src/sensors.c ${SCREEN_MCU_SOURCE}/src/sht_compensation.c
-  ${SCREEN_MCU_SOURCE}/src/calibration.c)
+  ${SCREEN_MCU_SOURCE}/src/calibration.c
+  ${SCREEN_MCU_SOURCE}/src/media.c ${SCREEN_MCU_SOURCE}/src/album_mode.c
+  ${SCREEN_MCU_SOURCE}/src/jpeg_image.c ${SCREEN_MCU_SOURCE}/src/stream.c
+  ${SCREEN_MCU_SOURCE}/src/mjpeg.c ${SCREEN_MCU_SOURCE}/src/crypto/md5.c)
  target_sources(test_screen_link PRIVATE ${SCREEN_MCU_SOURCE}/src/module_control.c ${SCREEN_MCU_SOURCE}/src/wallpaper.c ${SCREEN_MCU_SOURCE}/src/font_bank.c ${SCREEN_MCU_SOURCE}/src/resources.c)
  target_include_directories(test_screen_link PRIVATE . protocol
   ${SCREEN_MCU_SOURCE}/include ${SCREEN_MCU_SOURCE}/protocol ${SCREEN_MCU_SOURCE}/simulator)
@@ -75,6 +78,16 @@ target_compile_features(test_config_document PRIVATE cxx_std_11)
 target_compile_options(test_config_document PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 target_link_libraries(test_config_document PRIVATE bry_bridge m)
 add_test(NAME config_document COMMAND test_config_document)
+add_executable(test_config_backup_candidate tests/config_backup_candidate.cpp)
+target_include_directories(test_config_backup_candidate PRIVATE .)
+target_compile_features(test_config_backup_candidate PRIVATE cxx_std_11)
+target_compile_options(test_config_backup_candidate PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME config_backup_candidate COMMAND test_config_backup_candidate)
+add_executable(test_settings_restore_owner tests/settings_restore_owner.cpp)
+target_include_directories(test_settings_restore_owner PRIVATE . ${ARDUINOJSON_DIR})
+target_compile_features(test_settings_restore_owner PRIVATE cxx_std_11)
+target_compile_options(test_settings_restore_owner PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME settings_restore_owner COMMAND test_settings_restore_owner)
 add_executable(test_status_snapshot_capacity tests/status_snapshot_capacity.cpp)
 target_include_directories(test_status_snapshot_capacity PRIVATE . ${ARDUINOJSON_DIR})
 target_compile_features(test_status_snapshot_capacity PRIVATE cxx_std_11)
@@ -153,3 +166,10 @@ target_compile_features(test_latest_frame PRIVATE cxx_std_11)
 target_compile_options(test_latest_frame PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 target_link_libraries(test_latest_frame PRIVATE bry_bridge m)
 add_test(NAME latest_frame COMMAND test_latest_frame)
+
+add_executable(test_jpeg_upload tests/jpeg_upload.cpp)
+target_include_directories(test_jpeg_upload PRIVATE .)
+target_link_libraries(test_jpeg_upload PRIVATE bry_bridge)
+target_compile_features(test_jpeg_upload PRIVATE cxx_std_11)
+target_compile_options(test_jpeg_upload PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME jpeg_upload COMMAND test_jpeg_upload)

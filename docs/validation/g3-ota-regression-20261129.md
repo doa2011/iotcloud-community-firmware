@@ -1,0 +1,5 @@
+# OTA regression from 31c7f27 (physical report)
+
+Reported target size 421888, SHA256 ff1defe6a2121cddbe3e35ccbbe04dfb0c4b6d97f4cbfab37995eb12ba91d1d0; ESP32 alive, last MCU version 3919f7, Guard session 871092600, request 2/result 0 (operation not serialized), last RX age 621850 ms, install_boot_timeout. The trace cannot establish whether the factory loader or new application reached a particular stage. Previous manual recovery + SFC Quad install passed. No further write to device was requested.
+
+Candidate: keep exclusive UART and no-light-sleep lease across staged/install, prevent unsolicited media pings/baud changes, reject install on stale session or normal mode, and expose a bounded RAM trace via screen.log.get (event,time,session,mode,op,request,result,offset,stage). Old MCU diagnostic cache retained while unavailable. No changes to MCU bootloader, flash checks, or watchdog. No claim of a root-cause fix before hardware retest. Trace is lost on ESP32 reboot; collect before power cycling. This patch is based on the joint test version; album features otherwise unchanged.

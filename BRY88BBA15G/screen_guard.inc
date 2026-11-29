@@ -18,8 +18,99 @@ struct ScreenGuard {
   const char *state = "unavailable";
 };
 static ScreenGuard screenGuard;
+/* Preparation is separate from the raw UART owner: Guard must remain usable. */
+static struct {
+  unsigned phase = 0; // 1: wait for reset session, 2: wait for NOR ACK
+  uint32_t session = 0, request = 0, deadline = 0;
+} screenOtaPrepare;
+// Bounded volatile trace remains readable after UART loss and install timeout.
+static struct {
+  struct Entry { const char *event; uint32_t at,session,request,offset; unsigned mode,op,result,stage; } records[16] = {};
+  unsigned next=0,count=0;
+  bool enabled=false;
+} screenOtaTrace;
+static void screenOtaTraceMark(const char *event) {
+  if(!screenOtaTrace.enabled)return;
+  auto &e=screenOtaTrace.records[screenOtaTrace.next++%16];
+  e={event,millis(),screenGuard.session,screenGuard.request,screenImage.offset,screenGuard.mode,
+     screenGuard.operation,screenGuard.result,screenGuard.hasDiagnostic?screenGuard.diagnostic[1]:0};
+  if(screenOtaTrace.count<16)++screenOtaTrace.count;
+}
+static __attribute__((unused)) void screenOtaTraceGet(JsonObject out) {
+  out["state"]=screenImage.state;
+  out["error"]=screenOtaErrorText();
+  out["last_session"]=screenGuard.session;
+  out["last_mode"]=screenGuard.mode;
+  out["last_operation"]=screenGuard.operation;
+  out["last_request"]=screenGuard.request;
+  out["last_result"]=screenGuard.result;
+  out["guard_age_ms"]=uint32_t(millis()-screenGuard.seen);
+  out["install_session"]=screenImage.installSession;
+  if(screenGuard.hasDiagnostic){
+    JsonObject d=out.createNestedObject("cached_mcu_diagnostic");
+    d["age_ms"]=uint32_t(millis()-screenGuard.diagnosticSeen);
+    d["version"]=screenGuard.diagnosticVersion;
+    d["stage"]=screenGuard.diagnostic[1];d["previous_stage"]=screenGuard.diagnostic[2];
+    d["uptime_ms"]=screenGuard.diagnostic[12];
+    JsonArray words=d.createNestedArray("words");
+    for(unsigned i=0;i<24;++i)words.add(screenGuard.diagnostic[i]);
+  }
+  JsonArray records=out.createNestedArray("events");
+  for(unsigned i=screenOtaTrace.next-screenOtaTrace.count;i<screenOtaTrace.next;++i){
+    const auto &e=screenOtaTrace.records[i%16];
+    JsonArray a=records.createNestedArray();
+    a.add(e.event);a.add(e.at);a.add(e.session);a.add(e.mode);a.add(e.op);a.add(e.request);a.add(e.result);a.add(e.offset);a.add(e.stage);
+  }
+}
 static bool screenGuardAvailable() {
   return screenGuard.session && uint32_t(millis() - screenGuard.seen) < 15000;
+}
+/* Raw transfer deadline and post-activation deadline are independent.
+ * A Guard ACK only acknowledges the install request, not a new boot. */
+static bool screenInstallPending() {
+  return !strcmp(screenImage.state, "installing") ||
+         !strcmp(screenImage.state, "factory_installing");
+}
+/* Hold the ESP32 APB/UART power lease until the new MCU session is verified. */
+static bool screenOtaPowerLeaseActive() {
+  return screenOtaPrepare.phase || screenImage.active || screenInstallPending() ||
+         !strcmp(screenImage.state,"staged_verified");
+}
+static bool screenInstallConfirm() {
+  if (!screenInstallPending() || !screenGuardAvailable() || screenGuard.mode ||
+      screenGuard.session == screenImage.installSession ||
+      !screenGuard.imageMd5[0] ||
+      screenHex(screenImage.md5, 16) != screenGuard.imageMd5)
+    return false;
+  screenOtaTraceMark("boot_confirmed");
+  screenImage.state = "installed";
+  return true;
+}
+static const char *screenInstallPoll(uint32_t now) {
+  if (!screenInstallPending()) return nullptr;
+  if (screenInstallConfirm()) {
+    invalidateBusinessStatusCache();
+    return nullptr;
+  }
+  if (screenOtaErrorText()[0]) {
+    screenImage.state = "install_failed";
+    invalidateBusinessStatusCache();
+    return nullptr;
+  }
+  if (screenGuard.session == screenImage.installSession &&
+      screenGuard.operation == GUARD_INSTALL &&
+      !strcmp(screenGuard.state, "mcu_rejected")) {
+    screenImage.state = "install_failed";
+    invalidateBusinessStatusCache();
+    return "install_rejected";
+  }
+  if ((int32_t)(now - screenImage.deadline) >= 0) {
+    screenOtaTraceMark("install_boot_timeout");
+    screenImage.state = "timeout";
+    invalidateBusinessStatusCache();
+    return "install_boot_timeout";
+  }
+  return nullptr;
 }
 static bool screenGuardAnnounce(const String &arg) {
   unsigned version, session, sequence, mode, remaining, control, reset, clock, status;
@@ -45,6 +136,7 @@ static bool screenGuardAnnounce(const String &arg) {
   screenGuard.inheritedClock = clock;
   screenGuard.resetStatus = status;
   screenRecovering = mode != 0;
+  if(changed && screenOtaPowerLeaseActive())screenOtaTraceMark("guard_announce");
   // The boot reset can arrive before the MCU starts its normal UART owner.
   // Re-establish the link once its normal-service announcement is received.
   if (!mode && !screenGuard.linkReset && !screenOtaActive()) {
@@ -70,13 +162,7 @@ static bool screenGuardImageAnnounce(const String &arg) {
       bool changed = strcmp(screenGuard.imageMd5, arg.c_str() + 2);
       memcpy(screenGuard.imageMd5, arg.c_str() + 2, 32);
       screenGuard.imageMd5[32] = 0;
-      if (screenGuardAvailable() &&
-          (!strcmp(screenImage.state, "factory_installing") ||
-           !strcmp(screenImage.state, "installing")) &&
-          screenHex(screenImage.md5, 16) == screenGuard.imageMd5) {
-        screenImage.state = "installed";
-        changed = true;
-      }
+      if (screenInstallConfirm()) changed = true;
       if (changed)
         invalidateBusinessStatusCache();
     }
@@ -94,7 +180,7 @@ static bool screenGuardLine(const uint8_t *p, size_t n) {
     if (((size == SCREEN_GUARD_DIAGNOSTIC_V3_BYTES && reply[1] == 3) ||
          (size == SCREEN_GUARD_DIAGNOSTIC_V4_BYTES && reply[1] == 4)) &&
         scene_u32(reply + 2) <= 6 && scene_u32(reply + 6) >= 1 &&
-        scene_u32(reply + 6) <= 17) {
+        scene_u32(reply + 6) <= 19) {
       for (unsigned i = 0; i < 24; i++)
         screenGuard.diagnostic[i] = i < (size - 2) / 4 ?
             scene_u32(reply + 2 + i * 4) : 0;
@@ -125,6 +211,7 @@ static bool screenGuardLine(const uint8_t *p, size_t n) {
         screenGuard.exported += screenGuard.length;
     }
   }
+  if(screenOtaPowerLeaseActive())screenOtaTraceMark("guard_reply");
   invalidateBusinessStatusCache();
   return true;
 }
@@ -132,7 +219,7 @@ static const char *screenGuardRequest(unsigned op, uint32_t offset, unsigned n,
                                        JsonObject data) {
   if (!screenGuardAvailable())
     return "not_supported";
-  if (screenImage.active || !strcmp(screenGuard.state, "pending"))
+  if (screenJpegBusy.load() || screenImage.active || !strcmp(screenGuard.state, "pending"))
     return "busy";
   if (screenGuard.sequence == UINT32_MAX)
     return "not_ready";

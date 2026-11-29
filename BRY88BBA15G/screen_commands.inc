@@ -94,9 +94,12 @@ static __attribute__((noinline)) const char *screenLegacyServicesCommand(
     return screenGuardRequest(GUARD_READ_BOOT, at, n, data);
   }
   if (action == "screen.boot.result.get") {
-    if (params.size() != 1 || !params["request"].is<uint32_t>())
+    /* With no request argument, return the latest Guard result. This keeps
+     * the diagnostic endpoint useful after an automatic install/reboot. */
+    if (params.size() > 1 ||
+        (params.containsKey("request") && !params["request"].is<uint32_t>()))
       return "invalid_params";
-    if (!params["request"].as<uint32_t>() ||
+    if (params.containsKey("request") &&
         params["request"].as<uint32_t>() != screenGuard.request)
       return "not_found";
     screenGuardStatus(data, true, true);
@@ -538,6 +541,10 @@ static __attribute__((noinline)) const char *screenLegacyServicesCommand(
     screenWeatherRefresh = true;
     return "accepted";
   }
+  if (action == "screen.log.get") {
+    if (params.size()) return "invalid_params";
+    screenOtaTraceGet(data);return "ok";
+  }
   if (action == "screen.update.get") {
     if (params.size())
       return "invalid_params";
@@ -549,17 +556,28 @@ static __attribute__((noinline)) const char *screenLegacyServicesCommand(
       return "invalid_params";
     if (String(params["sha256"].as<const char *>()) != screenHex(screenImage.sha, 32))
       return "invalid_firmware";
-    if (!screenGuardAvailable() || !screenGuard.activation ||
+    if (!screenGuardAvailable() || !screenGuard.activation || !screenGuard.mode ||
+        screenGuard.session != screenImage.installSession || screenOtaErrorText()[0] ||
         strcmp(screenImage.state, "staged_verified"))
       return "not_ready";
     const char *result = screenGuardRequest(GUARD_INSTALL, 0, 0, data);
-    if (!strcmp(result, "accepted"))
+    if (!strcmp(result, "accepted")) {
+      screenImage.installSession = screenGuard.session;
+      screenImage.deadline = millis() + 240000;
       screenImage.state = "installing";
+      screenOtaTraceMark("install_request");
+      invalidateBusinessStatusCache();
+    }
     return result;
   }
   if (action == "screen.update.cancel") {
     if (params.size())
       return "invalid_params";
+    if (screenInstallPending()) return "busy"; // Never cancel after A1 may be committed.
+    if (screenOtaPrepare.phase) {
+      screenOtaPrepareFail("maintenance_cancelled");
+      return "ok";
+    }
     screenImage.active = false;
     screenImage.pending = false;
     screenImage.state = "cancelled";
@@ -575,7 +593,7 @@ static const char *screenServicesCommand(const String &action,
                                         JsonObjectConst params,
                                         JsonObject data) {
   if (action.startsWith("screen.link.") || action.startsWith("screen.media.") ||
-      action.startsWith("screen.push.") || action.startsWith("screen.stream."))
+      action.startsWith("screen.push.") || action.startsWith("screen.stream.") || action.startsWith("screen.album."))
     return screenMediaCommand(action, params, data);
   return screenLegacyServicesCommand(action, params, data);
 }
