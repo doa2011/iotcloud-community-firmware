@@ -27,10 +27,11 @@ static const char *screenUpdateStart(JsonObjectConst params) {
     xSemaphoreGive(screenStoreMutex);
     return "invalid_firmware";
   }
-  const bool prepare = !bootstrap && screenGuard.mode == 0;
+  const bool prepare = !bootstrap;
+  const bool reset = prepare && screenGuard.mode == 0;
   portENTER_CRITICAL(&screenImageMux);
   screenImage.active = !prepare;
-  if (prepare) screenOtaPrepare.phase = 1;
+  if (prepare) screenOtaPrepare.phase = reset ? 1 : 2;
   // Delayed business replies must not interleave with factory raw blocks.
   while (screenHead != screenTail) {
     screenQueue[screenHead].wire = "";
@@ -56,17 +57,18 @@ static const char *screenUpdateStart(JsonObjectConst params) {
   if (prepare) {
     StaticJsonDocument<128> receipt;
     screenOtaPrepare.session = screenGuard.session;
-    const char *code = screenGuardRequest(GUARD_RESET, 0, 0, receipt.to<JsonObject>());
+    const char *code = reset ? screenGuardRequest(GUARD_RESET, 0, 0, receipt.to<JsonObject>()) :
+        screenGuardRequest(GUARD_NOR_MODE, GUARD_NOR_SFC_QUAD, 0, receipt.to<JsonObject>());
     if (strcmp(code, "accepted")) {
       screenOtaPrepare = {};
       screenImage.state = "install_failed";
-      screenOtaError = "maintenance_reset_rejected";
+      screenOtaError = reset ? "maintenance_reset_rejected" : "maintenance_nor_request_failed";
       invalidateBusinessStatusCache();
       return code;
     }
     screenOtaPrepare.request = screenGuard.request;
-    screenOtaPrepare.deadline = millis() + 60000;
-    screenOtaTraceMark("maintenance_reset");
+    screenOtaPrepare.deadline = millis() + (reset ? 60000 : 15000);
+    screenOtaTraceMark(reset ? "maintenance_reset" : "quad_request_existing_recovery");
     invalidateBusinessStatusCache();
     return "accepted";
   }
@@ -133,7 +135,7 @@ static void screenOtaPreparePoll(uint32_t now) {
     invalidateBusinessStatusCache();
     return;
   }
-  if (screenGuard.session != screenOtaPrepare.session || screenGuard.mode != 3 ||
+  if (screenGuard.session != screenOtaPrepare.session || !screenGuard.mode || !screenGuard.activation ||
       screenGuard.request != screenOtaPrepare.request ||
       screenGuard.operation != GUARD_NOR_MODE) {
     screenOtaPrepareFail("maintenance_session_changed");
@@ -155,5 +157,6 @@ static void screenOtaPreparePoll(uint32_t now) {
     screenOtaPrepareFail("maintenance_stage_send_failed");
     return;
   }
+  screenOtaTraceMark("stage_request_sent");
   invalidateBusinessStatusCache();
 }

@@ -818,9 +818,12 @@ static void screenServicesPoll(uint32_t now) {
     return;
   }
   if (screenImage.active && (int32_t)(now - screenImage.deadline) >= 0) {
+    screenOtaTraceMark(screenImage.offset ? "transfer_timeout" : "zero_byte_timeout");
+    if (!screenOtaError.length()) screenOtaError = !strcmp(screenImage.state,"waiting_for_mcu") ? "maintenance_metadata_timeout" : !strcmp(screenImage.state,"waiting_for_start") ? "maintenance_start_timeout" : "transfer_timeout";
     screenImage.active = false;
     screenImage.pending = false;
     screenImage.state = "timeout";
+    invalidateBusinessStatusCache();
   }
   screenStartupPoll(now,screenMediaNegotiating()||screenImage.active||screenUploadBusy||screenFontBusy()||screenWallpaper.active||screenWallpaper.pending);
   screenImportArtifact();

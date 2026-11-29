@@ -292,7 +292,14 @@ static void testUpdateStart() {
   /* Community staging uses its maintenance endpoint, never the stock trigger. */
   assert(screenGuardAnnounce("3 12345678 0 1 30000 00000403 00001400 00003001 00000000"));
   assert(!strcmp(screenUpdateStart(params), "accepted"));
-  assert(!screenImage.bootstrap && toMcu == "+screen_recover:1\r\n");
+  assert(!screenImage.bootstrap && !screenImage.active && screenOtaPrepare.phase == 2);
+  assert(screenGuard.operation == GUARD_NOR_MODE && toMcu.find("+screen_recover:1") == std::string::npos);
+  toMcu.clear();
+  screenOtaPreparePoll(testMillis);
+  assert(toMcu.empty() && !screenImage.active);
+  screenGuard.state = "complete"; screenGuard.result = GUARD_OK;
+  screenOtaPreparePoll(testMillis);
+  assert(!screenOtaPrepare.phase && screenImage.active && toMcu == "+screen_recover:1\r\n");
   screenImage.active = false;
   toMcu.clear();
   params["mode"] = "factory-bootstrap";

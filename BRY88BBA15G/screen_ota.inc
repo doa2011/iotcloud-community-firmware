@@ -113,6 +113,7 @@ static bool screenOtaCommand(const String &cmd, const String &arg) {
       screenImage.offset = 0;
       screenImage.pending = false;
       screenImage.state = "waiting_for_start";
+      screenOtaTraceMark("metadata_request");
       /* Thirteen bounded 32-KiB erases can take up to 65 s on GPIO NOR. */
       screenImage.deadline = millis() + 90000;
       Serial.println("screen OTA metadata requested");
@@ -137,6 +138,7 @@ static bool screenOtaCommand(const String &cmd, const String &arg) {
       return true;
     }
     screenImage.state = "transferring";
+    screenOtaTraceMark("start_ota_received");
     screenReply(cmd);
     return true;
   }
