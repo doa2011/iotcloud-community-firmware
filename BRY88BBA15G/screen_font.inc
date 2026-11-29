@@ -5,6 +5,7 @@ static struct {
   bool pending=false,active=false,have=false;
   const char *state="idle";
 } screenFont;
+static bool screenSenseBusy();
 static bool screenFontBusy(){return screenFont.active||screenFont.pending||screenSenseBusy();}
 static void screenFontReceive(const uint8_t *p,size_t n) {
   if(n!=20||p[1]!=1||p[2]>1||p[3]>FONT_PREPARING||scene_u32(p+4)!=screenFont.request||
