@@ -162,6 +162,11 @@ static void screenJpegOwnerPoll() {
   const uint8_t op=screenJpeg.packet[0];
   const auto &h=screenJpeg.header;
   if(!screenJpeg.sequence) {
+    /* Stop a batch at the next command boundary after the MCU reports that
+     * its battery timeout ended the album. Permit CANCEL so staging is freed. */
+    if(screenJpeg.album && op!=MEDIA_CANCEL &&
+       (!screenMedia.albumStatusKnown || !screenMedia.albumStatus[16]))
+      return screenJpegFinish("album_stopped");
     if(screenMedia.pending)return screenJpegFinish("busy");
     if(op==MEDIA_BEGIN) {
       if(screenJpegSlot(h.id))return screenJpegFinish("duplicate_id");
@@ -283,7 +288,7 @@ static esp_err_t screenJpegHandler(httpd_req_t *req) {
       h.terminal(screenJpeg.packet,true);
       (void)screenJpegExchange(5);
     }
-    const String body=String("{\"code\":\"upload_failed\",\"message\":\"")+result+"\"}";
+    const String body=(batch&&!strcmp(result,"album_stopped")) ? String("{\"code\":\"album_stopped\"}") : String("{\"code\":\"upload_failed\",\"message\":\"")+result+"\"}";
     // An incomplete body must not be reused as another HTTP request.
     if(batch)screenAlbumBatch.active=false;
     if(offset<limit) {
