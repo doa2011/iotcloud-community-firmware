@@ -39,6 +39,7 @@ int main() {
     screenConfigRestoreExchange(live->scene,candidate->scene);
     screenConfigRestoreExchange(live->policy,candidate->policy);
     screenConfigRestoreExchange(live->appearance,candidate->appearance);
+    screenConfigRestoreExchange(live->album,candidate->album);
     screenConfigRestoreExchange(live->schedule,candidate->schedule);
     screenConfigRestoreExchange(live->notices,candidate->notices);
   };
