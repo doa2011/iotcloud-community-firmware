@@ -19,6 +19,7 @@ static const char *screenStorageError = "not_initialized";
 static const char *screenConfigLoadError = "";
 static uint32_t screenFlashConfigured = 0, screenFlashPhysical = 0;
 #include "protocol/display_policy.h"
+#include "screen_album_policy.h"
 #include "protocol/appearance.h"
 #include "protocol/wallpaper.h"
 #include "protocol/display_diag.h"
@@ -43,6 +44,8 @@ static void screenWallpaperPoll(uint32_t);
 static void screenWallpaperGet(JsonObject);
 static const char *screenWallpaperCommand(const String &,JsonObjectConst,JsonObject);
 static display_policy screenDisplayPolicy;
+static ScreenAlbumPolicy screenAlbumPolicy = screenAlbumPolicyDefault();
+static uint32_t screenAlbumPolicyAppliedSession = 0, screenAlbumPolicyRetryAt = 0;
 static uint32_t screenPolicySession, screenPolicyAck, screenPolicySentAt;
 static const char *screenPolicyError = "";
 static void screenPolicyGet(JsonObject, bool detail = false);
@@ -270,7 +273,8 @@ static bool screenSave() {
   }
   screenStorageError = "config_document_overflow";
   if (!screenConfigDocument(doc, layout.c_str(), screenWeatherConfig,
-                            screenSavedSettings, screenSchedule, screenNotices, policy.c_str(), appearance.c_str(), screenStartupAuto)) {
+                            screenSavedSettings, screenSchedule, screenNotices,
+                            screenAlbumPolicy, policy.c_str(), appearance.c_str(), screenStartupAuto)) {
     xSemaphoreGive(screenStoreMutex);
     return false;
   }
@@ -416,6 +420,9 @@ static void screenRestoreSettings() {
   invalidateBusinessStatusCache();
 }
 static void screenLoad() {
+  screenAlbumPolicy = screenAlbumPolicyDefault();
+  screenAlbumPolicyAppliedSession = 0;
+  screenAlbumPolicyRetryAt = 0;
   screenStartupAuto = true; // Records written before this option keep the new default.
   scene_defaults(&screenScene);
   appearance_default(&screenAppearance);
@@ -456,6 +463,13 @@ static void screenLoad() {
         if(!doc["appearance"].isNull()&&
            (!screenUnbase64(doc["appearance"],appearanceBytes,sizeof(appearanceBytes),n)||
             !appearance_decode(&screenAppearance,appearanceBytes,n)))screenConfigLoadError="invalid_appearance";
+        if (!doc["album"].isNull()) {
+          ScreenAlbumPolicy restoredAlbum = screenAlbumPolicyDefault();
+          if (!screenAlbumPolicyFromJson(doc["album"], restoredAlbum))
+            screenConfigLoadError = "invalid_album_policy";
+          else
+            screenAlbumPolicy = restoredAlbum;
+        }
         screenWeatherConfig.set(doc["weather"]);
         if(screenWeatherConfig.overflowed()){screenWeatherConfig.clear();screenConfigLoadError="invalid_weather_config";}
         screenSavedSettings.set(doc["settings"]);
