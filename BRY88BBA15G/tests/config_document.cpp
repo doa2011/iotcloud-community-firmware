@@ -266,7 +266,7 @@ int main() {
     assert(capacity < 40948);
     StaticJsonDocument<1> unavailable;
     assert(!screenConfigDocument(unavailable, layout.c_str(), weather, settings,
-                                  schedule, notices, policy.c_str(), appearance.c_str()));
+                                  schedule, notices, album, policy.c_str(), appearance.c_str()));
     std::printf("PASS real config composer: %u records each, capacity=%zu, "
                 "binary bytes=%zu, complete restore\n", count, capacity, wire.size());
   }
