@@ -451,6 +451,7 @@ static void screenMediaGet(JsonObject out, bool all = true) {
   out["update_supported"] = (screenBridge.capabilities & SCREEN_CAP_PUSH_UPDATE) != 0;
   out["native_album_supported"] = screenMediaAvailable() && screenMedia.snapshot[31] >= 5;
   out["dedicated_album_supported"] = screenMediaAvailable() && screenMedia.albumStatusKnown && screenMedia.snapshot[31] >= 6;
+  out["album_protocol_version"] = screenMedia.snapshot[31];
   if (screenMedia.albumStatusKnown) {
     const uint8_t *a = screenMedia.albumStatus;
     JsonObject mode = out.createNestedObject("album_mode");
