@@ -121,5 +121,10 @@ int main(){
  screenBridge.capabilities|=SCREEN_CAP_SENSE_INSTALL;screenSensePoll(ms);
  params.clear();out.clear();assert(!strcmp(screenSenseCommand(String("screen.sense.get"),params.as<JsonObjectConst>(),out.to<JsonObject>()),"ok"));assert(screenSenseBusy());
  uint8_t sa[20]={0x3a,1,0,0};scene_put32(sa+4,screenSense.request);screenSenseReceive(sa,20);assert(!screenSenseBusy());
+ auto receipt=screenSense.request;previous=sent;ms+=501;
+ params["passive"]=true;out.clear();assert(!strcmp(screenSenseCommand(String("screen.sense.get"),params.as<JsonObjectConst>(),out.to<JsonObject>()),"ok"));
+ assert(screenSense.request==receipt&&sent==previous&&!screenSenseBusy());
+ params.clear();out.clear();assert(!strcmp(screenSenseCommand(String("screen.sense.get"),params.as<JsonObjectConst>(),out.to<JsonObject>()),"ok"));
+ assert(screenSense.request!=receipt&&screenSenseBusy());
 
 }

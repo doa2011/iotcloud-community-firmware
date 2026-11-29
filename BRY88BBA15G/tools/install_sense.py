@@ -49,13 +49,13 @@ def validate(data):
     if end!=n:
         raise ValueError("unexpected trailing data")
 
-def query(device):
-    return device.command("screen.sense.get")
+def query(device, passive=False):
+    return device.command("screen.sense.get", {"passive": True} if passive else None)
 
 def wait(device,receipt):
     deadline=time.monotonic()+25
     while time.monotonic()<deadline:
-        state=query(device)
+        state=query(device, passive=True)
         if state.get("session")!=receipt.get("session"):
             raise RuntimeError("MCU session changed")
         if state.get("request")!=receipt.get("request"):

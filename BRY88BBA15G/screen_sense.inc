@@ -46,8 +46,9 @@ static void screenSensePoll(uint32_t now){
 }
 static const char *screenSenseCommand(const String &action,JsonObjectConst params,JsonObject out){
  if(action=="screen.sense.get"){
-  if(params.size())return "invalid_params";
-  if((screenBridge.capabilities&SCREEN_CAP_SENSE_INSTALL)&&!screenSense.pending&&
+  if(params.size()>1 || (params.size()==1 && !params["passive"].is<bool>()))return "invalid_params";
+  // Passive receipt polling never allocates a new UART request ID.
+  if(!(params["passive"] | false) && (screenBridge.capabilities&SCREEN_CAP_SENSE_INSTALL)&&!screenSense.pending&&
       !screenImage.active&&!screenRecovering&&
       (!screenSense.have||uint32_t(millis()-screenSense.at)>500u))
    screenSenseSend(WP_QUERY,0,nullptr,0);
