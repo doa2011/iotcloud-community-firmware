@@ -1,6 +1,7 @@
 #pragma once
 #include <ArduinoJson.h>
 #include <stdint.h>
+#include <string.h>
 
 /* ESP32-persisted mirror of the MCU's dedicated album policy. Keep this
  * compact, trivially-copyable so full-config rollback can exchange it safely. */
