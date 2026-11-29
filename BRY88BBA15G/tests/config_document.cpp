@@ -105,6 +105,14 @@ int main() {
   assert(scene_encode(original.get(),raw.data()));
   std::string layout=fixtureBase64(raw.data(),raw.size()),policy(632,'B'),appearance(940,'C');
   ScreenAlbumPolicy album=screenAlbumPolicyDefault();
+  StaticJsonDocument<256> albumWire;
+  screenAlbumPolicyToJson(albumWire.to<JsonObject>(), album);
+  ScreenAlbumPolicy decodedAlbum=screenAlbumPolicyDefault();
+  assert(screenAlbumPolicyFromJson(albumWire.as<JsonVariantConst>(), decodedAlbum));
+  assert(screenAlbumPolicyEqual(album, decodedAlbum));
+  albumWire["brightness"] = 0;
+  assert(!screenAlbumPolicyFromJson(albumWire.as<JsonVariantConst>(), decodedAlbum));
+  screenAlbumPolicyToJson(albumWire.to<JsonObject>(), album);
   assert(layout.size()==4*((SCENE_BYTES+2)/3));
   assert(fixtureDecode(layout)==raw);
   assert(scene_decode_candidate(decoded.get(),raw.data(),raw.size()));
