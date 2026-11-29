@@ -340,6 +340,8 @@ static void testUpdateStart() {
   screenRecovering = false;
 }
 static screen_guard guard;
+static unsigned restartCalls=0;
+static void restartGuard(void *) { ++restartCalls; }
 static unsigned diagnosticNor=3;
 static bool selectNor(void *,unsigned mode){diagnosticNor=mode;return true;}
 static bool bootRead(void *, uint32_t at, void *p, size_t n) {
@@ -659,6 +661,24 @@ int main(int argc, char **argv) {
   assert(!guard.held && !strcmp(screenGuard.state, "complete"));
   assert(screenOtaCommand("screen_recovery", "3 98765432 0 1 30000 00000403 00001400 00003001 00000000"));
   assert(!screenGuard.hasDiagnostic);
+  // A forced fault-recovery session may explicitly request a non-destructive
+  // MCU restart. The production MCU Guard parser must ACK and invoke restart.
+  guard_init(&guard,0x87654321,testMillis,true);
+  guard.send=fromMcu;
+  guard.restart=restartGuard;
+  assert(screenOtaCommand("screen_recovery",
+      "3 87654321 0 3 0 00000000 00000000 00000000 00000000"));
+  status.clear();
+  status.to<JsonObject>()["unexpected"]=true;
+  assert(!strcmp(screenRecoveryRestart(status.as<JsonObjectConst>(),
+      status.to<JsonObject>()),"invalid_params"));
+  status.clear();
+  assert(!strcmp(screenRecoveryRestart(status.as<JsonObjectConst>(),
+      status.to<JsonObject>()),"accepted"));
+  pump(m);
+  assert(restartCalls==1 && guard.forced);
+  assert(!strcmp(screenGuard.state,"complete") && screenGuard.operation==GUARD_RESTART);
+  puts("production recovery owners: forced-mode restart ACK and MCU restart callback passed");
   puts("production recovery owners: hold, full 80 KiB CRC/base64 export and resume passed");
   puts("production ESP owner <-> MCU: two full 421888-byte UART transfers, "
        "real MD5/SHA, NOR readback, no unsolicited update, cancel/error and "

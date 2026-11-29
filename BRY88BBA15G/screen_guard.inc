@@ -244,6 +244,16 @@ static const char *screenGuardRequest(unsigned op, uint32_t offset, unsigned n,
   data["session"] = screenGuard.session;
   return "accepted";
 }
+static const char *screenRecoveryRestart(JsonObjectConst params, JsonObject data) {
+  if(params.size())return "invalid_params";
+  if(!screenGuardAvailable() || !screenGuard.activation || !screenGuard.mode)
+    return "not_ready";
+  if(screenOtaPowerLeaseActive())return "busy";
+  const char *result=screenGuardRequest(GUARD_RESTART,0,0,data);
+  if(!strcmp(result,"accepted"))screenOtaTraceMark("recovery_restart_requested");
+  return result;
+}
+
 static void screenGuardStatus(JsonObject data, bool bytes, bool detail = false) {
   data["available"] = screenGuardAvailable();
   data["diagnostic_max_version"] = 4;

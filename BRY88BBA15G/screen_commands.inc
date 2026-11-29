@@ -73,6 +73,11 @@ static __attribute__((noinline)) const char *screenLegacyServicesCommand(
     if(!strcmp(result,"accepted"))screenStartupManual();
     return result;
   }
+  if(action=="screen.recovery.restart") {
+    const char *result=screenRecoveryRestart(params,data);
+    if(!strcmp(result,"accepted"))screenStartupManual();
+    return result;
+  }
   if (action == "screen.recovery.hold" || action == "screen.recovery.resume" ||
       action == "screen.recovery.enter") {
     if (params.size())
