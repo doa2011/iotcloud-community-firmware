@@ -20,7 +20,10 @@ if(SCREEN_MCU_SOURCE)
  add_executable(test_screen_link tests/link.c
   ${SCREEN_MCU_SOURCE}/src/runtime.c ${SCREEN_MCU_SOURCE}/src/model.c ${SCREEN_MCU_SOURCE}/src/display.c
   ${SCREEN_MCU_SOURCE}/src/sensors.c ${SCREEN_MCU_SOURCE}/src/sht_compensation.c
-  ${SCREEN_MCU_SOURCE}/src/calibration.c)
+  ${SCREEN_MCU_SOURCE}/src/calibration.c
+  ${SCREEN_MCU_SOURCE}/src/media.c ${SCREEN_MCU_SOURCE}/src/album_mode.c
+  ${SCREEN_MCU_SOURCE}/src/jpeg_image.c ${SCREEN_MCU_SOURCE}/src/stream.c
+  ${SCREEN_MCU_SOURCE}/src/mjpeg.c ${SCREEN_MCU_SOURCE}/src/crypto/md5.c)
  target_sources(test_screen_link PRIVATE ${SCREEN_MCU_SOURCE}/src/module_control.c ${SCREEN_MCU_SOURCE}/src/wallpaper.c ${SCREEN_MCU_SOURCE}/src/font_bank.c ${SCREEN_MCU_SOURCE}/src/resources.c)
  target_include_directories(test_screen_link PRIVATE . protocol
   ${SCREEN_MCU_SOURCE}/include ${SCREEN_MCU_SOURCE}/protocol ${SCREEN_MCU_SOURCE}/simulator)

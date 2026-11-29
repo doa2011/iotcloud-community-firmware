@@ -23,6 +23,8 @@ static struct {
   uint8_t command[MEDIA_PACKET_MAX] = {},
           snapshot[MEDIA_STATUS_BYTES + MEDIA_STREAM_STATUS_BYTES + MEDIA_DECODER_DETAIL_BYTES] = {},
           streamConfig[519] = {};
+  uint8_t albumStatus[MEDIA_ALBUM_MODE_STATUS_BYTES] = {};
+  bool albumStatusKnown = false;
   size_t commandSize = 0;
   uint32_t configuredSession = 0, lastId = 0, restartRequest = 0;
   uint32_t albumId=0, albumEpoch=0, albumOwned[MEDIA_IMAGE_SLOTS]={};
@@ -110,6 +112,13 @@ static void screenMediaFallback() {
   }
 }
 static void screenMediaSnapshot(const uint8_t *p, size_t n) {
+  if (n == sizeof(screenMedia.snapshot) + MEDIA_ALBUM_MODE_STATUS_BYTES) {
+    if (p[31] < 6) return;
+    memcpy(screenMedia.albumStatus, p + sizeof(screenMedia.snapshot), MEDIA_ALBUM_MODE_STATUS_BYTES);
+    screenMedia.albumStatusKnown = true;
+    screenMedia.albumId = media_u32(screenMedia.albumStatus + 4);
+    n = sizeof(screenMedia.snapshot);
+  }
   if (n == 172) {
     /* Transitional media firmware exposed four notices and no view selector. */
     memset(screenMedia.snapshot, 0, sizeof(screenMedia.snapshot));
@@ -270,6 +279,8 @@ static bool screenMediaAnnounce(const String &arg) {
     screenMedia.sequence = screenMedia.request = 0;
     screenMedia.autoIndex = 0;
     memset(screenMedia.snapshot, 0, sizeof(screenMedia.snapshot));
+    memset(screenMedia.albumStatus, 0, sizeof(screenMedia.albumStatus));
+    screenMedia.albumStatusKnown = false;
     if (screenMedia.pending) {
       screenMedia.pending = false;
       screenMedia.requestState = "uncertain";
@@ -439,6 +450,24 @@ static void screenMediaGet(JsonObject out, bool all = true) {
   out["url_supported"] = (screenBridge.capabilities & SCREEN_CAP_URL_PUSH) != 0;
   out["update_supported"] = (screenBridge.capabilities & SCREEN_CAP_PUSH_UPDATE) != 0;
   out["native_album_supported"] = screenMediaAvailable() && screenMedia.snapshot[31] >= 5;
+  out["dedicated_album_supported"] = screenMediaAvailable() && screenMedia.albumStatusKnown && screenMedia.snapshot[31] >= 6;
+  if (screenMedia.albumStatusKnown) {
+    const uint8_t *a = screenMedia.albumStatus;
+    JsonObject mode = out.createNestedObject("album_mode");
+    mode["session"] = media_u32(a);
+    mode["image_id"] = media_u32(a+4);
+    mode["view"] = a[8];
+    mode["priority"] = a[9] ? "high" : "low";
+    mode["brightness"] = a[10];
+    mode["exit_single"] = bool(a[11]&1);
+    mode["exit_double"] = bool(a[11]&2);
+    mode["exit_manual"] = bool(a[11]&4);
+    mode["external_minutes"] = a[12] | unsigned(a[13])<<8;
+    mode["battery_minutes"] = a[14] | unsigned(a[15])<<8;
+    mode["active"] = a[16]!=0;
+    mode["page"] = a[17];
+    mode["applied_brightness"] = a[18];
+  }
   out["policy_supported"] = (screenBridge.capabilities & SCREEN_CAP_PUSH_POLICY) != 0;
   out["last_push_id"] = media_u32(screenMedia.snapshot + 32);
   out["source_error"] = media_u32(screenMedia.snapshot + 36);
@@ -692,7 +721,7 @@ static const char *screenMediaCommand(const String &action,
   }
   if (action == "screen.link.set")
     return screenLinkSet(params, out);
-  if (action == "screen.media.get" || action == "screen.push.get") {
+  if (action == "screen.media.get" || action == "screen.push.get" || action == "screen.album.mode.get") {
     if (params.size())
       return "invalid_params";
     screenMediaGet(out);
@@ -707,7 +736,32 @@ static const char *screenMediaCommand(const String &action,
   if (screenJpegBusy.load() || screenMediaOtaBlocked()) return "busy";
   uint8_t p[MEDIA_PACKET_MAX] = {};
   size_t n = 0;
-  if (action == "screen.album.set" || action == "screen.album.clear") {
+  if (action.startsWith("screen.album.mode.")) {
+    if (!screenMediaAvailable() || !screenMedia.albumStatusKnown || screenMedia.snapshot[31]<6) return "not_ready";
+    if (action == "screen.album.mode.policy") {
+      if (params.size()!=7 || !screenFields(params,"|priority||brightness||external_minutes||battery_minutes||exit_single||exit_double||exit_manual|") ||
+          !params["priority"].is<const char *>() || !params["brightness"].is<unsigned>() ||
+          !params["external_minutes"].is<unsigned>() || !params["battery_minutes"].is<unsigned>() ||
+          !params["exit_single"].is<bool>() || !params["exit_double"].is<bool>() || !params["exit_manual"].is<bool>()) return "invalid_params";
+      const char *priority=params["priority"];
+      unsigned br=params["brightness"],ext=params["external_minutes"],bat=params["battery_minutes"];
+      if ((strcmp(priority,"high") && strcmp(priority,"low")) || !br || br>100 || ext>1440 || bat>1440) return "invalid_params";
+      p[0]=MEDIA_ALBUM_MODE_POLICY;p[1]=!strcmp(priority,"high");p[2]=br;
+      p[3]=(params["exit_single"].as<bool>()?1:0)|(params["exit_double"].as<bool>()?2:0)|(params["exit_manual"].as<bool>()?4:0);
+      p[4]=ext;p[5]=ext>>8;p[6]=bat;p[7]=bat>>8;n=8;
+    } else {
+      bool frame=action=="screen.album.mode.frame";
+      if (params.size()!=(frame?2:1) || !params["id"].is<uint32_t>() || !params["id"].as<uint32_t>() ||
+          (frame && (!params["image_id"].is<uint32_t>() || !params["image_id"].as<uint32_t>()))) return "invalid_params";
+      if (action=="screen.album.mode.start") p[0]=MEDIA_ALBUM_MODE_START;
+      else if (action=="screen.album.mode.stop") p[0]=MEDIA_ALBUM_MODE_STOP;
+      else if (action=="screen.album.mode.wake") p[0]=MEDIA_ALBUM_MODE_WAKE;
+      else if (frame) p[0]=MEDIA_ALBUM_MODE_FRAME;
+      else return "not_supported";
+      media_put32(p+1,params["id"]);n=5;
+      if(frame){media_put32(p+5,params["image_id"]);n=9;}
+    }
+  } else if (action == "screen.album.set" || action == "screen.album.clear") {
     if (!screenMediaAvailable() || screenMedia.snapshot[31] < 5) return "unsupported";
     if (params.size() != 1 || !params["id"].is<uint32_t>() || !params["id"].as<uint32_t>()) return "invalid_params";
     p[0] = action.endsWith("set") ? MEDIA_ALBUM_SET : MEDIA_ALBUM_CLEAR;
@@ -978,9 +1032,9 @@ static void screenMediaPoll(uint32_t now) {
     }
   }
   if (now - screenMedia.ping >= 2000) {
-    uint8_t p[5] = {MEDIA_PING};
+    uint8_t p[6] = {MEDIA_PING,0,0,0,0,1};
     media_put32(p + 1, screenMedia.client);
-    screenMediaWrite(MEDIA_LINK, 0, p, sizeof(p));
+    screenMediaWrite(MEDIA_LINK, 0, p, screenMedia.snapshot[31]>=6?6:5);
     screenMedia.ping = now;
   }
   if (screenMedia.pending) {

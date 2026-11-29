@@ -326,10 +326,12 @@ static void screenMediaOtaPreparePoll() {
     screenMediaOtaSeq=0;
   }
   // An uncertain SET cannot be treated as a confirmed empty album.
-  if(screenMedia.lastOp==MEDIA_ALBUM_SET&&!strcmp(screenMedia.requestState,"uncertain"))
+  if((screenMedia.lastOp==MEDIA_ALBUM_SET || screenMedia.lastOp==MEDIA_ALBUM_MODE_START || screenMedia.lastOp==MEDIA_ALBUM_MODE_FRAME)&&!strcmp(screenMedia.requestState,"uncertain"))
     return screenMediaOtaFinish("album_state_uncertain");
   uint8_t p[5]={};
-  if(screenMedia.albumId) {
+  if(screenMedia.albumStatusKnown && screenMedia.albumStatus[16]) {
+    p[0]=MEDIA_ALBUM_MODE_STOP;media_put32(p+1,media_u32(screenMedia.albumStatus));
+  } else if(screenMedia.albumId) {
     p[0]=MEDIA_ALBUM_CLEAR;media_put32(p+1,screenMedia.albumId);
   } else {
     for(auto &id:screenMedia.albumOwned)if(id) {
