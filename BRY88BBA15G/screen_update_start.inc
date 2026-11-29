@@ -45,6 +45,8 @@ static const char *screenUpdateStart(JsonObjectConst params) {
   screenOtaError = "";
   screenImage.deadline = millis() + 60000;
   screenImage.state = "waiting_for_mcu";
+  screenOtaTrace = {};screenOtaTrace.enabled=true;
+  screenOtaTraceMark("start");
   if (!screenMediaQuiesce()) {
     screenOtaPrepare = {};
     screenImage.active = false;
@@ -64,6 +66,7 @@ static const char *screenUpdateStart(JsonObjectConst params) {
     }
     screenOtaPrepare.request = screenGuard.request;
     screenOtaPrepare.deadline = millis() + 60000;
+    screenOtaTraceMark("maintenance_reset");
     invalidateBusinessStatusCache();
     return "accepted";
   }
@@ -90,6 +93,7 @@ static const char *screenUpdateStart(JsonObjectConst params) {
 // sequence that passed on the physical BRY88BBA15G. Never fall back to staging
 // from the normal application if any preparation step fails.
 static void screenOtaPrepareFail(const char *error) {
+  screenOtaTraceMark(error);
   screenOtaPrepare = {};
   screenImage.active = screenImage.pending = false;
   screenImage.state = "install_failed";
@@ -122,6 +126,7 @@ static void screenOtaPreparePoll(uint32_t now) {
       return;
     }
     screenOtaPrepare.phase = 2;
+    screenOtaTraceMark("quad_request");
     screenOtaPrepare.session = screenGuard.session;
     screenOtaPrepare.request = screenGuard.request;
     screenOtaPrepare.deadline = millis() + 15000;
@@ -141,6 +146,7 @@ static void screenOtaPreparePoll(uint32_t now) {
   }
   // The image was already hashed before entering recovery; uploads are blocked
   // throughout preparation. Set the raw owner before releasing the prep lease.
+  screenOtaTraceMark("quad_confirmed");
   screenImage.active = true;
   screenImage.installSession = screenGuard.session;
   screenImage.deadline = millis() + 60000;

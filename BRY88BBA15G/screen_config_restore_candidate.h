@@ -9,6 +9,7 @@
 #include "protocol/display_policy.h"
 #include "protocol/scene.h"
 #include "protocol/services.h"
+#include "screen_album_policy.h"
 
 /* Candidate state for validating a complete screen backup before changing
  * live configuration. This object is intentionally heap-allocated: the
@@ -18,6 +19,7 @@ struct ScreenConfigRestoreCandidate {
   screen_scene scene = {};
   display_policy policy = {};
   screen_appearance appearance = {};
+  ScreenAlbumPolicy album = screenAlbumPolicyDefault();
   reminder_schedule schedule = {};
   reminder_notice notices[REMINDER_MAX] = {};
 };
