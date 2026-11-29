@@ -740,13 +740,9 @@ static const char *screenMediaCommand(const String &action,
   }
   if (action == "screen.link.set")
     return screenLinkSet(params, out);
-  if (action == "screen.album.mode.get") {
-    if (params.size()) return "invalid_params";
-    screenMediaGet(out, false);
-    return "ok";
-  }
-  if (action == "screen.media.get" || action == "screen.push.get") {
-    if (params.size()) return "invalid_params";
+  if (action == "screen.media.get" || action == "screen.push.get" || action == "screen.album.mode.get") {
+    if (params.size())
+      return "invalid_params";
     screenMediaGet(out);
     return "ok";
   }
