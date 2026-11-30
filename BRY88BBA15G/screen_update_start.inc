@@ -1,5 +1,6 @@
 /* Start the shared UART owner after validating the explicit installation path.
- * Community OTA leaves the normal app and stages only in held recovery mode. */
+ * Normal community OTA uses the live receiver; an already-held recovery
+ * session retains the existing Quad-gated recovery path. */
 static const char *screenUpdateStart(JsonObjectConst params) {
   String mode = params["mode"] | "";
   bool bootstrap = mode == "factory-bootstrap";
@@ -24,6 +25,9 @@ static const char *screenUpdateStart(JsonObjectConst params) {
     return "not_ready";
   if (!bootstrap && !strcmp(screenGuard.state, "pending"))
     return "busy";
+  const bool live = !bootstrap && screenGuard.mode == 0;
+  if (live && !screenGuard.imageMd5[0]) return "not_ready";
+  const uint32_t sourceSession = screenGuard.session;
   if (!screenStoreMutex || xSemaphoreTake(screenStoreMutex, 0) != pdTRUE)
     return "busy";
   if (!screenImageVerify()) {
@@ -31,14 +35,26 @@ static const char *screenUpdateStart(JsonObjectConst params) {
     return "invalid_firmware";
   }
 
-  /* Every community OTA uses the proven minimal maintenance environment.
-   * A normal application first resets into held recovery (mode 3), then ACKs
-   * SFC Quad. An MCU already in recovery only needs the Quad ACK. */
-  const bool prepare = !bootstrap;
-  const bool resetFirst = prepare && screenGuard.mode == 0;
+  if (!bootstrap && (!screenGuardAvailable() || !screenGuard.activation ||
+      screenGuard.session != sourceSession || (screenGuard.mode == 0) != live ||
+      !strcmp(screenGuard.state, "pending") || (live && !screenGuard.imageMd5[0]))) {
+    xSemaphoreGive(screenStoreMutex);
+    return "not_ready";
+  }
+  /* Bind the verified artifact and running MCU to this attempt. */
+  screenLiveIdentity = {};
+  if (live) {
+    memcpy(screenLiveIdentity.sourceMd5, screenGuard.imageMd5, 33);
+    memcpy(screenLiveIdentity.targetMd5, screenImage.md5, 16);
+    memcpy(screenLiveIdentity.targetSha, screenImage.sha, 32);
+    screenLiveIdentity.session = sourceSession;
+    screenLiveIdentity.size = screenImage.size;
+  }
+  const bool prepare = !bootstrap && !live;
+  const bool resetFirst = false;
   portENTER_CRITICAL(&screenImageMux);
   screenImage.active = !prepare;
-  screenImage.live = false;
+  screenImage.live = live;
   if (prepare)
     screenOtaPrepare.phase = resetFirst ? 1 : 2;
   // Delayed business replies must not interleave with factory raw blocks.
@@ -86,6 +102,28 @@ static const char *screenUpdateStart(JsonObjectConst params) {
     screenOtaPrepare.deadline = millis() + (resetFirst ? 60000u : 15000u);
     screenOtaTraceMark(resetFirst ? "maintenance_reset" :
                                     "quad_request_existing_recovery");
+    invalidateBusinessStatusCache();
+    return "accepted";
+  }
+
+  if (live) {
+    if (!screenOtaStageSessionValid()) {
+      screenImage.active = false;
+      screenImage.live = false;
+      screenImage.state = "install_failed";
+      screenOtaError = "live_session_changed";
+      invalidateBusinessStatusCache();
+      return "not_ready";
+    }
+    screenOtaTraceMark("live_stage_request");
+    if (!screenSend("\r\n+screen_recover:1\r\n")) {
+      screenImage.active = false;
+      screenImage.live = false;
+      screenImage.state = "install_failed";
+      screenOtaError = "live_stage_send_failed";
+      invalidateBusinessStatusCache();
+      return "busy";
+    }
     invalidateBusinessStatusCache();
     return "accepted";
   }

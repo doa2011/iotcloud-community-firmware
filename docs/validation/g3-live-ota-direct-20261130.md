@@ -1,0 +1,5 @@
+# Direct live OTA experiment — 2026-11-30
+
+Normal community screen.update.start mode=stage uses the earlier live repair receiver entry without a preliminary MCU reset. Source MD5, Guard session, verified artifact MD5/SHA256 and size are captured per attempt; installation requires that identity and staged_verified. Existing recovery sessions keep the Quad ACK path and factory bootstrap is unchanged. No MCU, frontend or source locks are changed. No fallback is attempted after install. The existing post-install new-session/target-MD5 check remains mandatory.
+
+Physical test: keep the current MCU installed, flash only the candidate ESP32, upload the desired MCU BIN via existing WebUI, start normally. Expect live_mode=true, live_stage_request, staged_verified, install_request and boot_confirmed. No maintenance_reset for a normal start. If stuck, collect screen.log.get and do not repeat activation while installation may be pending. Roll back ESP32 separately if needed. Host tests cannot prove hardware reset success.

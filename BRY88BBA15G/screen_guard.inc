@@ -19,6 +19,20 @@ struct ScreenGuard {
   const char *state = "unavailable";
 };
 static ScreenGuard screenGuard;
+/* Per-attempt identity, never a compiled-in firmware allowlist. */
+static struct {
+  char sourceMd5[33] = {};
+  uint8_t targetMd5[16] = {}, targetSha[32] = {};
+  uint32_t session = 0, size = 0;
+} screenLiveIdentity;
+static bool screenLiveIdentityMatches() {
+  return screenLiveIdentity.session && screenLiveIdentity.sourceMd5[0] &&
+      screenGuard.session == screenLiveIdentity.session &&
+      !strcmp(screenGuard.imageMd5, screenLiveIdentity.sourceMd5) &&
+      screenImage.size == screenLiveIdentity.size &&
+      !memcmp(screenImage.md5, screenLiveIdentity.targetMd5, 16) &&
+      !memcmp(screenImage.sha, screenLiveIdentity.targetSha, 32);
+}
 /* Preparation is separate from the raw UART owner: Guard must remain usable. */
 static struct {
   unsigned phase = 0; // 1: wait for held recovery session, 2: wait for NOR Quad ACK
@@ -67,13 +81,14 @@ static __attribute__((unused)) void screenOtaTraceGet(JsonObject out) {
 static bool screenGuardAvailable() {
   return screenGuard.session && uint32_t(millis() - screenGuard.seen) < 15000;
 }
-/* A staged OTA is valid only while its held maintenance session owns UART. */
+/* A staged OTA must retain the original session and selected image. */
 static bool screenOtaStageSessionValid() {
   if (!screenGuardAvailable() || !screenGuard.activation ||
       screenGuard.session != screenImage.installSession ||
       !strcmp(screenGuard.state, "pending"))
     return false;
-  return screenImage.live ? screenGuard.mode == 0 : screenGuard.mode != 0;
+  return screenImage.live ? screenGuard.mode == 0 && screenLiveIdentityMatches()
+                          : screenGuard.mode != 0;
 }
 /* Raw transfer deadline and post-activation deadline are independent.
  * A Guard ACK only acknowledges the install request, not a new boot. */

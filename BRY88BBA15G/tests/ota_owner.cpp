@@ -303,33 +303,31 @@ static void testUpdateStart() {
   params["mode"] = "stage";
   assert(!strcmp(screenUpdateStart(params), "not_ready"));
 
-  /* Normal-mode upgrade must reset into the proven minimal recovery owner. */
+  /* The unchanged WebUI stage request now uses the normal live session. */
   assert(screenGuardAnnounce("3 12345678 0 0 0 00000000 00000000 00000000 00000000"));
-  toMcu.clear(); // Ignore the normal-session business-link reset heartbeat.
+  toMcu.clear();
+  assert(!strcmp(screenUpdateStart(params), "not_ready")); // no source MD5
+  assert(toMcu.empty() && !screenImage.active);
+  assert(screenGuardImageAnnounce("1 0123456789abcdef0123456789abcdef"));
   assert(!strcmp(screenUpdateStart(params), "accepted"));
-  assert(!screenImage.active && !screenImage.live && screenOtaPrepare.phase == 1);
-  assert(screenGuard.operation == GUARD_RESET);
-  assert(toMcu.find("+screen_recover:1") == std::string::npos);
-  toMcu.clear(); // The Guard RESET request has been delivered.
-
-  /* A changed session in held mode 3 is the reset-complete acknowledgement. */
-  assert(screenGuardAnnounce("3 87654321 0 3 30000 00000403 00001400 00003001 00000000"));
-  screenOtaPreparePoll(testMillis);
-  assert(screenOtaPrepare.phase == 2);
-  assert(screenGuard.operation == GUARD_NOR_MODE);
-  assert(screenGuard.session == 0x87654321);
-  assert(toMcu.find("+screen_recover:1") == std::string::npos);
-  toMcu.clear(); // The Quad request has been delivered.
-  screenOtaPreparePoll(testMillis); // Pending Quad request cannot start raw OTA.
-  assert(toMcu.find("+screen_recover:1") == std::string::npos);
-  screenGuard.state = "complete";
-  screenGuard.result = GUARD_OK;
-  screenOtaPreparePoll(testMillis);
-  assert(!screenOtaPrepare.phase && screenImage.active && !screenImage.live);
-  assert(screenImage.installSession == 0x87654321);
-  assert(toMcu == "+screen_recover:1\r\n");
+  assert(screenImage.active && screenImage.live && !screenOtaPrepare.phase);
+  assert(screenImage.installSession == 0x12345678);
+  assert(toMcu == "\r\n+screen_recover:1\r\n");
+  assert(screenOtaStageSessionValid() && screenOtaPowerLeaseActive());
+  assert(screenGuard.operation != GUARD_RESET);
+  screenImage.sha[0] ^= 1;
+  assert(!screenOtaStageSessionValid());
+  screenImage.sha[0] ^= 1;
   assert(screenOtaStageSessionValid());
+  assert(screenGuardImageAnnounce("1 fedcba9876543210fedcba9876543210"));
+  assert(!screenOtaStageSessionValid());
+  assert(screenGuardImageAnnounce("1 0123456789abcdef0123456789abcdef"));
+  assert(screenOtaStageSessionValid());
+  assert(screenGuardAnnounce("3 87654321 0 0 0 00000000 00000000 00000000 00000000"));
+  assert(!screenOtaStageSessionValid());
   screenImage.active = false;
+  screenImage.live = false;
+  screenImage.state = "cancelled";
   toMcu.clear();
 
   /* An MCU already in recovery must also ACK Quad before raw transfer. */
