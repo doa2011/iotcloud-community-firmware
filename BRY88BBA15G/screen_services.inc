@@ -786,11 +786,12 @@ static void screenServicesPoll(uint32_t now) {
   }
   // A verified stage remains exclusively owned until install/cancel/expiry.
   if (!strcmp(screenImage.state,"staged_verified")) {
-    if(screenOtaErrorText()[0] || screenGuard.session!=screenImage.installSession || (screenLiveRepair ? !screenLiveRepairMode() : !screenGuard.mode) ||
+    if(screenOtaErrorText()[0] || !screenOtaStageSessionValid() ||
        (int32_t)(now-screenImage.deadline)>=0) {
       screenOtaTraceMark("stage_invalidated");
       screenOtaError="staged_session_lost_or_expired";
       screenImage.state="install_failed";
+      screenImage.live=false;
       invalidateBusinessStatusCache();
     }
     return;
