@@ -63,8 +63,27 @@ static void checkWire(SceneWireCache<TestAllocation> &cache,
   assert(!cache.read(1,actual.data(),std::numeric_limits<size_t>::max()));
 }
 
+static void checkFirmwarePreset(const screen_scene &s) {
+  assert(scene_validate(&s));
+  assert(s.schema==3 && s.pages==6 && s.count==15);
+  const char *titles[]={"时钟","空气数据","变化趋势","户外天气","提醒事项","外部数据"};
+  for(unsigned i=0;i<6;i++) {
+    assert(s.page[i].enabled && s.page[i].id==i+1);
+    assert(!std::strcmp(s.page[i].title,titles[i]));
+  }
+  const scene_item &clock=s.item[0],&co2=s.item[1],&pm25=s.item[2],
+                   &temp=s.item[3],&weather=s.item[4];
+  assert(clock.id==1&&clock.page==0&&clock.type==SC_CLOCK&&clock.x==0&&clock.y==0&&clock.w==4&&clock.h==2);
+  assert(co2.id==2&&co2.page==0&&co2.type==SC_VALUE&&co2.binding==SC_BIND_CO2&&co2.x==0&&co2.y==3&&co2.w==4&&co2.h==1);
+  assert(pm25.id==3&&pm25.page==0&&pm25.type==SC_VALUE&&pm25.binding==SC_BIND_PM25&&pm25.x==0&&pm25.y==5&&pm25.w==4&&pm25.h==1);
+  assert(temp.id==4&&temp.page==0&&temp.type==SC_VALUE&&temp.binding==SC_BIND_TEMP&&temp.x==0&&temp.y==4&&temp.w==4&&temp.h==1);
+  assert(weather.id==5&&weather.page==0&&weather.type==SC_WEATHER&&weather.x==0&&weather.y==2&&weather.w==4&&weather.h==1);
+  unsigned home=0;for(unsigned i=0;i<s.count;i++)home+=s.item[i].page==0;
+  assert(home==5);
+}
 int main() {
   screen_scene scene; scene_defaults(&scene);
+  checkFirmwarePreset(scene);
   std::strcpy(scene.page[0].title,"广州天气");
   std::strcpy(scene.item[0].text,"A\n广州 ");
   {

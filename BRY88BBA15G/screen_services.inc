@@ -703,6 +703,7 @@ static void screenServicesStatus(JsonObject s) {
   s["extension_supported"] = screenBridge.extended;
   s["capabilities"] = screenBridge.capabilities;
   s["layout_revision"] = screenScene.revision;
+  s["layout_defaults_restore_supported"] = bool(screenBridge.extended && (screenBridge.capabilities & SCREEN_CAP_SCENE_V3));
   s["mcu_layout_revision"] = screenSceneAck;
   s["layout_sync"] = screenSyncStep                           ? "syncing"
                      : screenSceneAck == screenScene.revision ? "applied"
