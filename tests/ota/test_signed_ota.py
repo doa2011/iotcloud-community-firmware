@@ -110,9 +110,14 @@ void counter_decimal(uint64_t value,char *out){ota_counter_decimal(value,out);}
         self.assertTrue(self.run_package(data, model=6))
         self.assertEqual(package.verify_package(
             data, 'bry88bba15g', keyring_path=self.test_keyring)['key_id'], 2)
+
+        # A valid ID-2 signature over a Daikin-model package must still be rejected
+        # by both the packager and the embedded verifier before Flash erase.
+        cross_model = package.sign(self.image, 'daikin', 'v2.3.5', 'a'*40,
+                                   self.key2, key_id=2)
         with self.assertRaises(ValueError):
-            package.verify_package(data, 'daikin', keyring_path=self.test_keyring)
-        self.assertFalse(self.run_package(data, model=4))
+            package.verify_package(cross_model, 'daikin', keyring_path=self.test_keyring)
+        self.assertFalse(self.run_package(cross_model, model=4))
         self.assertEqual(self.count('erases'), 0)
 
     def test_wrong_model_and_key(self):
