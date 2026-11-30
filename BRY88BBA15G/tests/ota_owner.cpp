@@ -519,7 +519,7 @@ int main(int argc, char **argv) {
            std::vector<uint8_t>(nor.begin(), nor.begin() + image.size()));
     if (pass != 2) {
       /* The host explicitly cancels this staged image before the next pass. */
-      toMcu = "+download_bin:ERROR<0070>\\r\\n";
+      toMcu = "+download_bin:ERROR<0070>\r\n";
       pump(m);
       assert(!m.staged && !maintenance_media_blocked(&m));
       screenImage.state = "cancelled";
