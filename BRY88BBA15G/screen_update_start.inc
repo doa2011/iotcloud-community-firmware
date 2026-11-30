@@ -32,15 +32,16 @@ static const char *screenUpdateStart(JsonObjectConst params) {
     return "invalid_firmware";
   }
 
-  /* mode 0 is emitted only after normal_ready=true (SDRAM + application init).
-   * Enter the maintenance owner directly in that state. A recovery-mode MCU
-   * must first ACK SFC Quad before the raw factory UART transfer begins. */
-  const bool prepare = !bootstrap && screenGuard.mode != 0;
+  /* Every community OTA uses the proven minimal maintenance environment.
+   * A normal application first resets into held recovery (mode 3), then ACKs
+   * SFC Quad. An MCU already in recovery only needs the Quad ACK. */
+  const bool prepare = !bootstrap;
+  const bool resetFirst = prepare && screenGuard.mode == 0;
   portENTER_CRITICAL(&screenImageMux);
   screenImage.active = !prepare;
-  screenImage.live = !bootstrap && !prepare;
+  screenImage.live = false;
   if (prepare)
-    screenOtaPrepare.phase = 2;
+    screenOtaPrepare.phase = resetFirst ? 1 : 2;
   // Delayed business replies must not interleave with factory raw blocks.
   while (screenHead != screenTail) {
     screenQueue[screenHead].wire = "";
@@ -70,18 +71,22 @@ static const char *screenUpdateStart(JsonObjectConst params) {
   if (prepare) {
     StaticJsonDocument<128> receipt;
     screenOtaPrepare.session = screenGuard.session;
+    const unsigned operation = resetFirst ? GUARD_RESET : GUARD_NOR_MODE;
     const char *code = screenGuardRequest(
-        GUARD_NOR_MODE, GUARD_NOR_SFC_QUAD, 0, receipt.to<JsonObject>());
+        operation, resetFirst ? 0 : GUARD_NOR_SFC_QUAD, 0,
+        receipt.to<JsonObject>());
     if (strcmp(code, "accepted")) {
       screenOtaPrepare = {};
       screenImage.state = "install_failed";
-      screenOtaError = "maintenance_nor_request_failed";
+      screenOtaError = resetFirst ? "maintenance_reset_rejected"
+                                  : "maintenance_nor_request_failed";
       invalidateBusinessStatusCache();
       return code;
     }
     screenOtaPrepare.request = screenGuard.request;
-    screenOtaPrepare.deadline = millis() + 15000;
-    screenOtaTraceMark("quad_request_existing_recovery");
+    screenOtaPrepare.deadline = millis() + (resetFirst ? 60000u : 15000u);
+    screenOtaTraceMark(resetFirst ? "maintenance_reset" :
+                                    "quad_request_existing_recovery");
     invalidateBusinessStatusCache();
     return "accepted";
   }
@@ -138,6 +143,36 @@ static void screenOtaPreparePoll(uint32_t now) {
   }
   if (!screenGuardAvailable())
     return;
+
+  /* GUARD_RESET is acknowledged by a new forced-recovery session, not by a
+   * normal operation reply. Do not send raw OTA commands before that state. */
+  if (screenOtaPrepare.phase == 1) {
+    if (screenGuard.session == screenOtaPrepare.session) {
+      if (screenGuard.request == screenOtaPrepare.request &&
+          !strcmp(screenGuard.state, "mcu_rejected"))
+        screenOtaPrepareFail("maintenance_reset_rejected");
+      return;
+    }
+    if (screenGuard.mode != 3 || !screenGuard.activation) {
+      screenOtaPrepareFail("maintenance_not_held");
+      return;
+    }
+    StaticJsonDocument<128> receipt;
+    const char *code = screenGuardRequest(
+        GUARD_NOR_MODE, GUARD_NOR_SFC_QUAD, 0, receipt.to<JsonObject>());
+    if (strcmp(code, "accepted")) {
+      screenOtaPrepareFail("maintenance_nor_request_failed");
+      return;
+    }
+    screenOtaPrepare.phase = 2;
+    screenOtaPrepare.session = screenGuard.session;
+    screenOtaPrepare.request = screenGuard.request;
+    screenOtaPrepare.deadline = millis() + 15000;
+    screenOtaTraceMark("quad_request");
+    invalidateBusinessStatusCache();
+    return;
+  }
+
   if (screenOtaPrepare.phase != 2 ||
       screenGuard.session != screenOtaPrepare.session ||
       !screenGuard.mode || !screenGuard.activation ||
