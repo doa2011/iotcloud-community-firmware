@@ -30,8 +30,8 @@ class SignedOTA(unittest.TestCase):
             '#include <stdint.h>\n#define OTA_KEY_COUNT 2\n'
             'typedef struct {uint32_t id; uint16_t model; uint8_t public_key[64];} ota_trusted_key;\n'
             'static const ota_trusted_key ota_keys[]={ '
-            '{1, 0, {' + ','.join(str(x) for x in raw) + '}}, '
-            '{2, 6, {' + ','.join(str(x) for x in raw2) + '}} };')
+            '{1, 0, {' + ','.join(f'0x{x:02x}' for x in raw) + '}}, '
+            '{2, 6, {' + ','.join(f'0x{x:02x}' for x in raw2) + '}} };')
         (d/'signed_ota.c').write_text((ROOT/'common/ota/signed_ota.c').read_text())
         (d/'sha.h').write_text('''#include <openssl/sha.h>
 typedef SHA256_CTX SHA256Context;
