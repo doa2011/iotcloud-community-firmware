@@ -23,6 +23,8 @@ static const char *screenUpdateStart(JsonObjectConst params) {
       return "invalid_firmware";
   } else if (!screenGuardAvailable() || !screenGuard.activation)
     return "not_ready";
+  if (!bootstrap && !strcmp(screenGuard.state, "pending"))
+    return "busy";
   if (!screenStoreMutex || xSemaphoreTake(screenStoreMutex, 0) != pdTRUE)
     return "busy";
   if (!screenImageVerify()) {
