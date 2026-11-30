@@ -310,6 +310,7 @@ static void testUpdateStart() {
   assert(!screenImage.active && !screenImage.live && screenOtaPrepare.phase == 1);
   assert(screenGuard.operation == GUARD_RESET);
   assert(toMcu.find("+screen_recover:1") == std::string::npos);
+  toMcu.clear(); // The Guard RESET request has been delivered.
 
   /* A changed session in held mode 3 is the reset-complete acknowledgement. */
   assert(screenGuardAnnounce("3 87654321 0 3 30000 00000403 00001400 00003001 00000000"));
@@ -318,6 +319,7 @@ static void testUpdateStart() {
   assert(screenGuard.operation == GUARD_NOR_MODE);
   assert(screenGuard.session == 0x87654321);
   assert(toMcu.find("+screen_recover:1") == std::string::npos);
+  toMcu.clear(); // The Quad request has been delivered.
   screenOtaPreparePoll(testMillis); // Pending Quad request cannot start raw OTA.
   assert(toMcu.find("+screen_recover:1") == std::string::npos);
   screenGuard.state = "complete";
@@ -336,6 +338,7 @@ static void testUpdateStart() {
   assert(!strcmp(screenUpdateStart(params), "accepted"));
   assert(screenOtaPrepare.phase == 2 && screenGuard.operation == GUARD_NOR_MODE);
   assert(toMcu.find("+screen_recover:1") == std::string::npos);
+  toMcu.clear(); // The Quad request has been delivered.
   screenGuard.state = "complete";
   screenGuard.result = GUARD_OK;
   screenOtaPreparePoll(testMillis);
