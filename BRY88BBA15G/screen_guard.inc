@@ -67,7 +67,7 @@ static __attribute__((unused)) void screenOtaTraceGet(JsonObject out) {
 static bool screenGuardAvailable() {
   return screenGuard.session && uint32_t(millis() - screenGuard.seen) < 15000;
 }
-/* A live OTA is valid only while the same healthy normal application session owns UART. */
+/* A staged OTA is valid only while its held maintenance session owns UART. */
 static bool screenOtaStageSessionValid() {
   if (!screenGuardAvailable() || !screenGuard.activation ||
       screenGuard.session != screenImage.installSession ||
