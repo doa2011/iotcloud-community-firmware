@@ -43,13 +43,21 @@ def sign(image, model, version, commit, key, key_id=1):
     s = min(s, order - s)
     return h + r.to_bytes(32, 'big') + s.to_bytes(32, 'big') + image
 
-def trusted_public_key(key_id=1, keyring_path=None):
+def trusted_public_key(key_id=1, keyring_path=None, model=None):
     keyring_path = keyring_path or Path(__file__).resolve().parents[2] / 'common/ota/keyring.h'
     keyring = Path(keyring_path).read_text()
-    matches = re.findall(r'\{\s*' + str(key_id) + r'\s*,\s*\{([^}]+)\}\s*\}', keyring)
+    matches = re.findall(
+        r'\\{\\s*' + str(key_id) + r'\\s*,\\s*(?:(\\d+)\\s*,\\s*)?\\{([^}]+)\\}\\s*\\}',
+        keyring)
     if len(matches) != 1:
         raise ValueError(f'Expected one trusted OTA key with id {key_id}')
-    values = re.findall(r'0x([0-9a-fA-F]{2})', matches[0])
+    scope = int(matches[0][0] or 0)
+    if model is not None:
+        if model not in MODELS:
+            raise ValueError(f'Unknown OTA model {model}')
+        if scope not in (0, MODELS[model]):
+            raise ValueError(f'OTA key {key_id} is not trusted for model {model}')
+    values = re.findall(r'0x([0-9a-fA-F]{2})', matches[0][1])
     if len(values) != 64:
         raise ValueError(f'Invalid trusted OTA key with id {key_id}')
     raw = bytes(int(value, 16) for value in values)
@@ -86,7 +94,7 @@ def verify_package(package, model, keyring_path=None):
     signature = utils.encode_dss_signature(int.from_bytes(package[128:160], 'big'),
                                            int.from_bytes(package[160:192], 'big'))
     try:
-        trusted_public_key(key_id, keyring_path).verify(
+        trusted_public_key(key_id, keyring_path, model=model).verify(
             signature, DOMAIN + header, ec.ECDSA(hashes.SHA256()))
     except Exception as error:
         raise ValueError('Signed OTA signature is not trusted or is invalid') from error
@@ -110,7 +118,7 @@ def main():
     key = serialization.load_pem_private_key(args.key.read_bytes(), None)
     public = key.public_key().public_numbers()
     raw = public.x.to_bytes(32, 'big') + public.y.to_bytes(32, 'big')
-    trusted = trusted_public_key(args.key_id).public_numbers()
+    trusted = trusted_public_key(args.key_id, model=args.model).public_numbers()
     if (trusted.x.to_bytes(32, 'big') + trusted.y.to_bytes(32, 'big')) != raw:
         p.error('Signing key does not match the firmware trusted key_id')
     package = sign(args.input.read_bytes(), args.model, args.version, args.commit, key, args.key_id)
