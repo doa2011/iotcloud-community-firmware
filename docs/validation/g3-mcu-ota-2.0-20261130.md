@@ -12,6 +12,20 @@ This is distinct from `factory-bootstrap`, which is the stock-MQTT migration
 path for an original factory MCU. It is also distinct from staging in place
 while Guard reports `mode=0`.
 
+## Paired Sense MCU source
+
+The current G3 feature build is paired with the full-screen HTC Sense MCU
+source branch head:
+
+- Repository: `doa2011/iotcloud-bry88bba15g-screenmcu`
+- Branch: `feature/htc-sense-fullscreen-weather-20261130`
+- Commit: `16b8c4b57427000391f7aa12a9717d0b5a5d6c08`
+
+The ESP32 G3 workflow checks out this exact commit from
+`screen-source.lock.json`, builds the G3 bridge against it, and packages the
+G3 ESP32 firmware. A successful MCU-only workflow is not a substitute for
+this G3 ESP32 integration workflow.
+
 ## Entry policy
 
 The ESP32 uses the Guard heartbeat as the readiness contract:
@@ -62,7 +76,7 @@ An install already committed with A1 must not be cancelled or overwritten.
 - Normal-mode start sends Guard RESET and does not start raw transfer.
 - A new held-recovery session is required before Quad selection.
 - Quad request and matching ACK are required before `+screen_recover:1`.
-- Existing recovery sessions also require Quad ACK before raw transfer.
+- Existing recovery sessions also require the Quad ACK before raw transfer.
 - Session changes, pending Guard operations, stale heartbeat, and failed
   preparation are rejected.
 - Full-image maintenance receiver transfer, MD5/SHA validation, NOR readback,
