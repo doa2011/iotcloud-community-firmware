@@ -92,6 +92,29 @@ void counter_decimal(uint64_t value,char *out){ota_counter_decimal(value,out);}
             self.assertFalse(self.run_package(bytes(mutated)))
             self.assertEqual(self.count('erases'), 0, offset)
 
+    def test_key_id2_is_g3_scoped_and_cross_language(self):
+        # The committed production key must match the user's reviewed public hex.
+        enrolled = package.trusted_public_key(2, model='bry88bba15g').public_numbers()
+        enrolled_hex = (enrolled.x.to_bytes(32, 'big') +
+                        enrolled.y.to_bytes(32, 'big')).hex()
+        self.assertEqual(
+            enrolled_hex,
+            'f645d4265b55ff673b29092d3dde5e6763406b8119e5d47a0c04a2008a70fda1'
+            'a54e32773f4993cec81b3857d75dc4e7d9096a03363300df8ca1dc1acd907222')
+        with self.assertRaises(ValueError):
+            package.trusted_public_key(2, model='daikin')
+
+        # Use a disposable test private key to exercise C verification for key ID 2.
+        data = package.sign(self.image, 'bry88bba15g', 'v2.3.5', 'a'*40,
+                            self.key2, key_id=2)
+        self.assertTrue(self.run_package(data, model=6))
+        self.assertEqual(package.verify_package(
+            data, 'bry88bba15g', keyring_path=self.test_keyring)['key_id'], 2)
+        with self.assertRaises(ValueError):
+            package.verify_package(data, 'daikin', keyring_path=self.test_keyring)
+        self.assertFalse(self.run_package(data, model=4))
+        self.assertEqual(self.count('erases'), 0)
+
     def test_wrong_model_and_key(self):
         self.assertFalse(self.run_package(self.valid, model=2))
         self.assertEqual(self.count('erases'), 0)
