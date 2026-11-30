@@ -69,7 +69,8 @@ static bool screenGuardAvailable() {
 /* A live OTA is valid only while the same healthy normal application session owns UART. */
 static bool screenOtaStageSessionValid() {
   if (!screenGuardAvailable() || !screenGuard.activation ||
-      screenGuard.session != screenImage.installSession)
+      screenGuard.session != screenImage.installSession ||
+      !strcmp(screenGuard.state, "pending"))
     return false;
   return screenImage.live ? screenGuard.mode == 0 : screenGuard.mode != 0;
 }
