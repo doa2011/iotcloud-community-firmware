@@ -9,7 +9,7 @@ static const char *screenUpdateStart(JsonObjectConst params) {
       params.size() != (bootstrap ? 2u : 1u))
     return "invalid_params";
   if (screenJpegBusy.load() || screenUploadBusy || screenWallpaper.active ||
-      screenWallpaper.pending || screenFontBusy())
+      screenWallpaper.pending || screenFontBusy() || screenSenseBusy())
     return "busy";
   screenImportArtifact();
   if (!screenImage.valid)

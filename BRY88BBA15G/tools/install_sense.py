@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""First-install-only weather assets through the authenticated G3 API.
+"""Weather assets through the authenticated G3 API.
 
-Use a locally converted sense.pack. Never retry a mutating request blindly.
-The MCU refuses any occupied NOR bank; no erase is exposed. Use external
-power, stop album/camera and other resource/OTA jobs before installation.
+Use a locally converted sense.pack. --confirm-replace explicitly requests
+replacement in the MCU-owned bank. Never retry an uncertain mutation blindly.
+Use external power and stop album/camera and other resource/OTA jobs first.
 """
 import argparse
 import base64
@@ -127,10 +127,11 @@ def main():
     ap.add_argument("--pack",type=Path)
     mode=ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--confirm-install",action="store_true")
+    mode.add_argument("--confirm-replace",action="store_true",help="Explicitly replace a recognized Sense bank; old pack is erased")
     mode.add_argument("--check",action="store_true",help="Query capability and saved homepage; never write NOR")
     mode.add_argument("--validate-only",action="store_true",help="Validate a local pack without contacting the device")
     args=ap.parse_args()
-    if (args.confirm_install or args.validate_only) and not args.pack:
+    if (args.confirm_install or args.confirm_replace or args.validate_only) and not args.pack:
         ap.error("--pack is required")
     if not args.validate_only and not args.url:
         ap.error("--url is required")
@@ -155,16 +156,20 @@ def main():
     if state.get("active"):
         raise RuntimeError("Existing install session active; inspect before continuing")
     crc=zlib.crc32(data)
-    state=command(dev,"begin",{"header":b64(data[:16]),"crc32":crc})
-    deadline=time.monotonic()+320
+    params={"header":b64(data[:16]),"crc32":crc}
+    if args.confirm_replace:
+        if len(data)>0xff000:raise ValueError("pack exceeds journaled payload bank")
+        params["replace"]=1
+    state=command(dev,"begin",params)
+    deadline=time.monotonic()+620
     while state["resource_state"]==7:
         if time.monotonic()>deadline:raise TimeoutError("blank scan timeout")
-        print("Blank scan",state.get("scanned",0),"/",0x100000,flush=True)
+        print("Checking / erasing Sense bank",state.get("scanned",0),"/",0x100000,flush=True)
         time.sleep(.65)
         state=query(dev)
         if state.get("state")=="pending":state=wait(dev,state)
     if state["resource_state"]!=6:
-        raise RuntimeError("Bank is occupied or scan failed; no erase attempted: "+str(state))
+        raise RuntimeError("Bank preparation failed; inspect the receipt before retrying: "+str(state))
     for offset in range(16,len(data),512):
         chunk=data[offset:offset+512]
         state=command(dev,"chunk",{"offset":offset,"bytes":b64(chunk)})

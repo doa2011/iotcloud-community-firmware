@@ -1,4 +1,5 @@
-/* First-install-only weather resource transport. No generic NOR write API. */
+/* Weather resource transport. Explicit replacement uses begin offset=1;
+ * MCU owns NOR range/ownership checks. No generic NOR write API. */
 static struct {
  uint32_t request=0,session=0,deadline=0,received=0,total=0,crc=0,scanned=0,at=0;
  uint8_t resource=0,code=0;
@@ -103,7 +104,7 @@ static const char *screenSenseCommand(const String &action,JsonObjectConst param
    screenSensePreviewGet(out);return "ok";
   }
   if(!(screenBridge.capabilities&SCREEN_CAP_SENSE_INSTALL))return "unsupported";
-  if(screenSensePreview.pending||screenSenseBusy()||screenImage.active||screenRecovering||
+  if(screenSensePreview.pending||screenSenseBusy()||screenOtaPowerLeaseActive()||screenRecovering||
      screenUploadBusy||screenFont.active||screenFont.pending||screenWallpaper.active||screenWallpaper.pending)return "busy";
   unsigned op=0,mode=0;
   if(action=="screen.sense.preview.start"){
@@ -129,21 +130,23 @@ static const char *screenSenseCommand(const String &action,JsonObjectConst param
   if(params.size()>1 || (params.size()==1 && !params["passive"].is<bool>()))return "invalid_params";
   // Passive receipt polling never allocates a new UART request ID.
   if(!(params["passive"] | false) && (screenBridge.capabilities&SCREEN_CAP_SENSE_INSTALL)&&!screenSense.pending&&
-      !screenImage.active&&!screenRecovering&&
+      !screenOtaPowerLeaseActive()&&!screenRecovering&&
       (!screenSense.have||uint32_t(millis()-screenSense.at)>500u))
    screenSenseSend(WP_QUERY,0,nullptr,0);
   screenSenseGet(out);return "ok";
  }
  if(!(screenBridge.capabilities&SCREEN_CAP_SENSE_INSTALL))return "unsupported";
- if(screenSense.pending||screenImage.active||screenRecovering||screenUploadBusy||
+ if(screenSense.pending||screenOtaPowerLeaseActive()||screenRecovering||screenUploadBusy||
     screenFont.active||screenFont.pending||screenWallpaper.active||screenWallpaper.pending)return "busy";
  uint8_t bytes[512];size_t n=0;unsigned op;uint32_t offset=0;
  if(action=="screen.sense.begin"){
-  if(params.size()!=2||!params["crc32"].is<uint32_t>()||
+  const bool replace=params.containsKey("replace");
+  if(params.size()!=(replace?3u:2u)||!params["crc32"].is<uint32_t>()||
+     (replace&&(!params["replace"].is<unsigned>()||params["replace"].as<unsigned>()!=1))||
      !screenUnbase64(params["header"],bytes,16,n)||n!=16||
      memcmp(bytes,"IOTSNS01",8)||scene_u32(bytes+8)<36||
-     scene_u32(bytes+8)>0x100000u||screenSense.active)return "invalid_params";
-  screenSense.total=scene_u32(bytes+8);
+     scene_u32(bytes+8)>(replace?0xff000u:0x100000u)||screenSense.active)return "invalid_params";
+  screenSense.total=scene_u32(bytes+8);offset=replace?1u:0u;
   scene_put32(bytes+16,params["crc32"].as<uint32_t>());n=20;op=WP_BEGIN;
  }else if(action=="screen.sense.chunk"){
   if(params.size()!=2||!params["offset"].is<uint32_t>()||

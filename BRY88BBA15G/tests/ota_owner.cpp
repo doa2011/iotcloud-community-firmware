@@ -262,6 +262,8 @@ static bool screenFields(JsonObjectConst params, const char *fields) {
   }
   return true;
 }
+static bool senseBusy;
+static bool screenSenseBusy(){return senseBusy;}
 #include "../screen_update_start.inc"
 static void testUpdateStart() {
   DynamicJsonDocument doc(256);
@@ -278,6 +280,9 @@ static void testUpdateStart() {
   assert(!strcmp(screenUpdateStart(params), "busy"));
   assert(!screenImage.active && deliveries == 0);
   screenJpegBusy.store(false);
+  senseBusy=true;
+  assert(!strcmp(screenUpdateStart(params), "busy"));
+  senseBusy=false;
   assert(!strcmp(screenUpdateStart(params), "accepted"));
   assert(deliveries == 1 && screenImage.active && screenImage.bootstrap);
   assert(!screenImage.live && screenHead == screenTail &&
