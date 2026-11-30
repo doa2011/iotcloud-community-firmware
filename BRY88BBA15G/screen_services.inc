@@ -80,7 +80,7 @@ static void screenPageReceive(const uint8_t *, size_t);
 static void screenPageStatus(JsonObject);
 static bool screenFields(JsonObjectConst, const char *);
 struct ScreenImage {
-  bool valid = false, active = false, pending = false, bootstrap = false;
+  bool valid = false, active = false, pending = false, bootstrap = false, live = false;
   uint32_t features = 0;
   uint32_t size = 0, offset = 0, chunk = 0, deadline = 0;
   uint32_t installSession = 0; // session before activation
@@ -821,7 +821,7 @@ static void screenServicesPoll(uint32_t now) {
   if (screenImage.active && !screenImage.bootstrap && screenGuard.session!=screenImage.installSession) {
     screenOtaTraceMark("transfer_session_changed");
     screenOtaError="maintenance_session_changed";
-    screenImage.active=screenImage.pending=false;screenImage.state="install_failed";
+    screenImage.active=screenImage.pending=false;screenImage.live=false;screenImage.state="install_failed";
     invalidateBusinessStatusCache();
   }
   if (screenImage.active && (int32_t)(now - screenImage.deadline) >= 0) {
@@ -829,6 +829,7 @@ static void screenServicesPoll(uint32_t now) {
     if (!screenOtaError.length()) screenOtaError = !strcmp(screenImage.state,"waiting_for_mcu") ? "maintenance_metadata_timeout" : !strcmp(screenImage.state,"waiting_for_start") ? "maintenance_start_timeout" : "transfer_timeout";
     screenImage.active = false;
     screenImage.pending = false;
+    screenImage.live = false;
     screenImage.state = "timeout";
     invalidateBusinessStatusCache();
   }
