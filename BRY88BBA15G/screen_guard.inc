@@ -21,7 +21,7 @@ struct ScreenGuard {
 static ScreenGuard screenGuard;
 /* Preparation is separate from the raw UART owner: Guard must remain usable. */
 static struct {
-  unsigned phase = 0; // 2: wait for recovery-session NOR Quad ACK
+  unsigned phase = 0; // 1: wait for held recovery session, 2: wait for NOR Quad ACK
   uint32_t session = 0, request = 0, deadline = 0;
 } screenOtaPrepare;
 // Bounded volatile trace remains readable after UART loss and install timeout.
