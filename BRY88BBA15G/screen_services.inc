@@ -741,8 +741,8 @@ static void screenServicesStatus(JsonObject s) {
   JsonObject ota = s.createNestedObject("ota");
   ota["state"] = screenImage.state;
   ota["error"] = screenOtaErrorText();
-  ota["prepare_phase"] = screenOtaPrepare.phase == 1 ? "maintenance_reset" :
-                         screenOtaPrepare.phase == 2 ? "maintenance_nor" : "none";
+  ota["live_mode"] = screenImage.live;
+  ota["prepare_phase"] = screenOtaPrepare.phase == 2 ? "maintenance_nor" : "none";
   ota["sent"] = screenImage.offset;
   ota["size"] = screenImage.size;
   ota["sha256"] = screenHex(screenImage.sha, 32);
