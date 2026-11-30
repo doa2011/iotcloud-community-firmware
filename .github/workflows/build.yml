@@ -471,6 +471,7 @@ jobs:
           ctest --test-dir build/g3-tests --output-on-failure
           python3 -m unittest discover -s tools/daikin_g3_migrate -p 'test_*.py'
           python3 -m unittest discover -s BRY88BBA15G/tests -p 'test_*.py'
+          python3 tests/ota/test_signed_ota.py
       - name: Collect ESP release assets
         run: |
           mkdir -p release
