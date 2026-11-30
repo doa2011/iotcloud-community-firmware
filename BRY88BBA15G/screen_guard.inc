@@ -40,6 +40,7 @@ static void screenOtaTraceMark(const char *event) {
 static __attribute__((unused)) void screenOtaTraceGet(JsonObject out) {
   out["state"]=screenImage.state;
   out["error"]=screenOtaErrorText();
+  out["live_mode"]=screenImage.live;
   out["last_session"]=screenGuard.session;
   out["last_mode"]=screenGuard.mode;
   out["last_operation"]=screenGuard.operation;
