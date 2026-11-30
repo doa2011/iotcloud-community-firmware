@@ -339,6 +339,10 @@ static void testUpdateStart() {
   screenGuard = {};
   assert(screenGuardAnnounce("3 12345678 0 0 0 00000000 00000000 00000000 00000000"));
   toMcu.clear(); // Ignore the normal-session business-link reset heartbeat.
+  screenGuard.state = "pending";
+  assert(!strcmp(screenUpdateStart(params), "busy"));
+  assert(!screenImage.active && !screenImage.live);
+  screenGuard.state = "ready";
   assert(!strcmp(screenUpdateStart(params), "accepted"));
   assert(screenImage.active && screenImage.live && !screenOtaPrepare.phase);
   assert(screenOtaStageSessionValid());
