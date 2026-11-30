@@ -338,6 +338,7 @@ static void testUpdateStart() {
    * do not reset into the early recovery window and do not reconfigure NOR. */
   screenGuard = {};
   assert(screenGuardAnnounce("3 12345678 0 0 0 00000000 00000000 00000000 00000000"));
+  toMcu.clear(); // Ignore the normal-session business-link reset heartbeat.
   assert(!strcmp(screenUpdateStart(params), "accepted"));
   assert(screenImage.active && screenImage.live && !screenOtaPrepare.phase);
   assert(screenOtaStageSessionValid());
