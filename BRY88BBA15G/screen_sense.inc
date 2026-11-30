@@ -96,7 +96,8 @@ static void screenSensePoll(uint32_t now){
  }
 }
 static const char *screenSenseCommand(const String &action,JsonObjectConst params,JsonObject out){
- if(action.startsWith("screen.sense.preview.")){
+ if(action=="screen.sense.preview.receipt.get"||action=="screen.sense.preview.get"||
+    action=="screen.sense.preview.start"||action=="screen.sense.preview.stop"){
   if(action=="screen.sense.preview.receipt.get"){
    if(params.size())return "invalid_params";
    screenSensePreviewGet(out);return "ok";
@@ -111,7 +112,8 @@ static const char *screenSenseCommand(const String &action,JsonObjectConst param
    if(!screenSensePreview.have||screenSensePreview.session!=screenBridge.session)return "not_ready";
    op=1;
   }else if(action=="screen.sense.preview.stop"){
-   if(params.size())return "invalid_params";op=2;
+   if(params.size())return "invalid_params";
+   op=2;
   }else if(action=="screen.sense.preview.get"){
    if(params.size())return "invalid_params";
   }else return "unknown_action";

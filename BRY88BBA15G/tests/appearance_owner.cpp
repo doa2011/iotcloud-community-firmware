@@ -126,5 +126,23 @@ int main(){
  assert(screenSense.request==receipt&&sent==previous&&!screenSenseBusy());
  params.clear();out.clear();assert(!strcmp(screenSenseCommand(String("screen.sense.get"),params.as<JsonObjectConst>(),out.to<JsonObject>()),"ok"));
  assert(screenSense.request!=receipt&&screenSenseBusy());
+ scene_put32(sa+4,screenSense.request);screenSenseReceive(sa,20);
+ auto previewCall=[&](const char *action){out.clear();return screenSenseCommand(String(action),params.as<JsonObjectConst>(),out.to<JsonObject>());};
+ params.clear();params["mode"]=3;assert(!strcmp(previewCall("screen.sense.preview.start"),"not_ready"));
+ params.clear();assert(!strcmp(previewCall("screen.sense.preview.get"),"ok"));
+ assert(screenSensePreview.pending&&screenSense.request!=0);
+ uint8_t pa[44]={0x3a,2,0,0};scene_put32(pa+4,screenSensePreview.request);
+ scene_put32(pa+12,3);scene_put32(pa+16,120);
+ screenSenseReceive(pa,sizeof(pa));assert(screenSensePreview.have&&!screenSensePreview.pending&&screenSensePreview.entries==120);
+ auto installReceipt=screenSense.request;auto previewReceipt=screenSensePreview.request;previous=sent;
+ assert(!strcmp(previewCall("screen.sense.preview.receipt.get"),"ok"));
+ assert(sent==previous&&screenSensePreview.request==previewReceipt&&screenSense.request==installReceipt);
+ params["mode"]=3;assert(!strcmp(previewCall("screen.sense.preview.start"),"ok"));
+ pa[3]=3;scene_put32(pa+4,screenSensePreview.request);scene_put32(pa+8,60000);
+ screenSenseReceive(pa,sizeof(pa));assert(screenSensePreview.mode==3&&screenSensePreview.remaining==60000);
+ params.clear();assert(!strcmp(previewCall("screen.sense.preview.stop"),"ok"));
+ pa[3]=0;scene_put32(pa+4,screenSensePreview.request);scene_put32(pa+8,0);
+ screenSenseReceive(pa,sizeof(pa));assert(screenSensePreview.mode==0&&screenSense.request==installReceipt);
+
 
 }

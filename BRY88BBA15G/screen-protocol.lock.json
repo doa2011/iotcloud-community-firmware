@@ -55,7 +55,7 @@
   "commit": "b09be920b87839584ab5cef6353bd92c8c078ec3",
   "album_extension": {
     "repository": "doa2011/iotcloud-bry88bba15g-screenmcu",
-    "commit": "f8775fa051ffb5a01cbd12fccfaf2df1760888f3",
+    "commit": "2ef4bab1bd998d938327301f3a5b45f6c3aa83b3",
     "files": [
       "protocol/media_wire.h",
       "protocol/scene.c",
