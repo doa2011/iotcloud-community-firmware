@@ -80,7 +80,7 @@ static void screenPageReceive(const uint8_t *, size_t);
 static void screenPageStatus(JsonObject);
 static bool screenFields(JsonObjectConst, const char *);
 struct ScreenImage {
-  bool valid = false, active = false, pending = false, bootstrap = false;
+  bool valid = false, active = false, pending = false, bootstrap = false, live = false;
   uint32_t features = 0;
   uint32_t size = 0, offset = 0, chunk = 0, deadline = 0;
   uint32_t installSession = 0; // session before activation
@@ -741,6 +741,7 @@ static void screenServicesStatus(JsonObject s) {
   JsonObject ota = s.createNestedObject("ota");
   ota["state"] = screenImage.state;
   ota["error"] = screenOtaErrorText();
+  ota["live_mode"] = screenImage.live;
   ota["prepare_phase"] = screenOtaPrepare.phase == 1 ? "maintenance_reset" :
                          screenOtaPrepare.phase == 2 ? "maintenance_nor" : "none";
   ota["sent"] = screenImage.offset;
@@ -786,11 +787,12 @@ static void screenServicesPoll(uint32_t now) {
   }
   // A verified stage remains exclusively owned until install/cancel/expiry.
   if (!strcmp(screenImage.state,"staged_verified")) {
-    if(screenOtaErrorText()[0] || screenGuard.session!=screenImage.installSession || (screenLiveRepair ? !screenLiveRepairMode() : !screenGuard.mode) ||
+    if(screenOtaErrorText()[0] || !screenOtaStageSessionValid() ||
        (int32_t)(now-screenImage.deadline)>=0) {
       screenOtaTraceMark("stage_invalidated");
       screenOtaError="staged_session_lost_or_expired";
       screenImage.state="install_failed";
+      screenImage.live=false;
       invalidateBusinessStatusCache();
     }
     return;
@@ -821,7 +823,7 @@ static void screenServicesPoll(uint32_t now) {
   if (screenImage.active && !screenImage.bootstrap && screenGuard.session!=screenImage.installSession) {
     screenOtaTraceMark("transfer_session_changed");
     screenOtaError="maintenance_session_changed";
-    screenImage.active=screenImage.pending=false;screenImage.state="install_failed";
+    screenImage.active=screenImage.pending=false;screenImage.live=false;screenImage.state="install_failed";
     invalidateBusinessStatusCache();
   }
   if (screenImage.active && (int32_t)(now - screenImage.deadline) >= 0) {
@@ -829,6 +831,7 @@ static void screenServicesPoll(uint32_t now) {
     if (!screenOtaError.length()) screenOtaError = !strcmp(screenImage.state,"waiting_for_mcu") ? "maintenance_metadata_timeout" : !strcmp(screenImage.state,"waiting_for_start") ? "maintenance_start_timeout" : "transfer_timeout";
     screenImage.active = false;
     screenImage.pending = false;
+    screenImage.live = false;
     screenImage.state = "timeout";
     invalidateBusinessStatusCache();
   }

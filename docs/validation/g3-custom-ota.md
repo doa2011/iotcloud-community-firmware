@@ -20,10 +20,13 @@ Raw ESP32 packages are download-only; signed installation retains the existing
 firmware trust store. To create a personal P-256 signing key locally, run
 `python tools/ota/g3_keygen.py --output /path/outside/repo/g3-release.pem`.
 Only send the 128-character public hex for firmware review; never share the
-private PEM. ID 2 is reserved for the proposed G3 fork key, NOT yet trusted.
-A one-time trusted local update is required to enroll it. The existing upstream
-key remains valid. No CI signing secret or publishing repository is created by
-these scripts.
+private PEM. Key ID 2 is enrolled in `common/ota/keyring.h` and is explicitly
+scoped by the verifier to G3 model ID 6 (`bry88bba15g`). It cannot authenticate
+TC1, M1, A1 or the other Daikin model. Key ID 1 and its existing shared trust
+remain unchanged. A one-time trusted local update is required to install a
+firmware verifier containing the new keyring; after that, G3 packages may be
+signed locally with `--model bry88bba15g --key-id 2`. No CI signing secret or
+publishing repository is created by these scripts.
 
 Manifest hashes detect corruption, not publisher authenticity when the source
 is untrusted or HTTP. Use trusted HTTPS wherever possible, and explicitly

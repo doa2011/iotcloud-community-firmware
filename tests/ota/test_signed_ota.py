@@ -22,7 +22,16 @@ class SignedOTA(unittest.TestCase):
         cls.key = ec.generate_private_key(ec.SECP256R1())
         public = cls.key.public_key().public_numbers()
         raw = public.x.to_bytes(32, 'big') + public.y.to_bytes(32, 'big')
-        (d/'keyring.h').write_text('#include <stdint.h>\n#define OTA_KEY_COUNT 1\nstatic const struct {uint32_t id; uint8_t public_key[64];} ota_keys[]={ {1, {' + ','.join(str(x) for x in raw) + '}} };')
+        cls.key2 = ec.generate_private_key(ec.SECP256R1())
+        public2 = cls.key2.public_key().public_numbers()
+        raw2 = public2.x.to_bytes(32, 'big') + public2.y.to_bytes(32, 'big')
+        cls.test_keyring = d/'keyring.h'
+        cls.test_keyring.write_text(
+            '#include <stdint.h>\n#define OTA_KEY_COUNT 2\n'
+            'typedef struct {uint32_t id; uint16_t model; uint8_t public_key[64];} ota_trusted_key;\n'
+            'static const ota_trusted_key ota_keys[]={ '
+            '{1, 0, {' + ','.join(f'0x{x:02x}' for x in raw) + '}}, '
+            '{2, 6, {' + ','.join(f'0x{x:02x}' for x in raw2) + '}} };')
         (d/'signed_ota.c').write_text((ROOT/'common/ota/signed_ota.c').read_text())
         (d/'sha.h').write_text('''#include <openssl/sha.h>
 typedef SHA256_CTX SHA256Context;
@@ -82,6 +91,34 @@ void counter_decimal(uint64_t value,char *out){ota_counter_decimal(value,out);}
             mutated = bytearray(self.valid); mutated[offset] ^= 1
             self.assertFalse(self.run_package(bytes(mutated)))
             self.assertEqual(self.count('erases'), 0, offset)
+
+    def test_key_id2_is_g3_scoped_and_cross_language(self):
+        # The committed production key must match the user's reviewed public hex.
+        enrolled = package.trusted_public_key(2, model='bry88bba15g').public_numbers()
+        enrolled_hex = (enrolled.x.to_bytes(32, 'big') +
+                        enrolled.y.to_bytes(32, 'big')).hex()
+        self.assertEqual(
+            enrolled_hex,
+            'f645d4265b55ff673b29092d3dde5e6763406b8119e5d47a0c04a2008a70fda1'
+            'a54e32773f4993cec81b3857d75dc4e7d9096a03363300df8ca1dc1acd907222')
+        with self.assertRaises(ValueError):
+            package.trusted_public_key(2, model='daikin')
+
+        # Use a disposable test private key to exercise C verification for key ID 2.
+        data = package.sign(self.image, 'bry88bba15g', 'v2.3.5', 'a'*40,
+                            self.key2, key_id=2)
+        self.assertTrue(self.run_package(data, model=6))
+        self.assertEqual(package.verify_package(
+            data, 'bry88bba15g', keyring_path=self.test_keyring)['key_id'], 2)
+
+        # A valid ID-2 signature over a Daikin-model package must still be rejected
+        # by both the packager and the embedded verifier before Flash erase.
+        cross_model = package.sign(self.image, 'daikin', 'v2.3.5', 'a'*40,
+                                   self.key2, key_id=2)
+        with self.assertRaises(ValueError):
+            package.verify_package(cross_model, 'daikin', keyring_path=self.test_keyring)
+        self.assertFalse(self.run_package(cross_model, model=4))
+        self.assertEqual(self.count('erases'), 0)
 
     def test_wrong_model_and_key(self):
         self.assertFalse(self.run_package(self.valid, model=2))

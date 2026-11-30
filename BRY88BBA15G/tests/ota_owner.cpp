@@ -87,7 +87,7 @@ static struct {
 #define portENTER_CRITICAL(p) ((void)(p))
 #define portEXIT_CRITICAL(p) ((void)(p))
 struct ScreenImage {
-  bool valid = false, active = false, pending = false, bootstrap = false;
+  bool valid = false, active = false, pending = false, bootstrap = false, live = false;
   uint32_t features = 0;
   uint32_t size = 0, offset = 0, chunk = 0, deadline = 0;
   uint32_t installSession = 0; // session before activation
@@ -268,11 +268,7 @@ static void testUpdateStart() {
   JsonObject params = doc.to<JsonObject>();
   params["mode"] = "factory-bootstrap";
   params["sha256"] = screenHex(screenImage.sha, 32);
-  assert(screenLiveRepairIdentity("1944de2999b5433f27ce3137e404c9ca",String("943ab85e98f070eadceccd63236ec0e421dd4c87c07243cd735a0f8db20bf3a7")));
-  assert(!screenLiveRepairIdentity("bad",String("943ab85e98f070eadceccd63236ec0e421dd4c87c07243cd735a0f8db20bf3a7")));
-  assert(!screenLiveRepairIdentity("1944de2999b5433f27ce3137e404c9ca",String("bad")));
-  /* A complete application has no recovery-only feature marker. No original
-   * version string or boot-export record participates in this start path. */
+  /* Factory bootstrap remains a separate stock-MQTT installation path. */
   assert(screenImage.features == 0 && !screenGuardAvailable());
   screenHead = 0;
   screenTail = 2;
@@ -284,7 +280,8 @@ static void testUpdateStart() {
   screenJpegBusy.store(false);
   assert(!strcmp(screenUpdateStart(params), "accepted"));
   assert(deliveries == 1 && screenImage.active && screenImage.bootstrap);
-  assert(screenHead == screenTail && !screenQueue[0].wire.length());
+  assert(!screenImage.live && screenHead == screenTail &&
+         !screenQueue[0].wire.length());
   screenImage.active = false;
   params["sha256"] = "wrong-digest";
   assert(!strcmp(screenUpdateStart(params), "invalid_firmware"));
@@ -305,71 +302,77 @@ static void testUpdateStart() {
   params.remove("sha256");
   params["mode"] = "stage";
   assert(!strcmp(screenUpdateStart(params), "not_ready"));
-  /* Community staging uses its maintenance endpoint, never the stock trigger. */
-  assert(screenGuardAnnounce("3 12345678 0 1 30000 00000403 00001400 00003001 00000000"));
+
+  /* Normal-mode upgrade must reset into the proven minimal recovery owner. */
+  assert(screenGuardAnnounce("3 12345678 0 0 0 00000000 00000000 00000000 00000000"));
+  toMcu.clear(); // Ignore the normal-session business-link reset heartbeat.
   assert(!strcmp(screenUpdateStart(params), "accepted"));
-  assert(!screenImage.bootstrap && !screenImage.active && screenOtaPrepare.phase == 2);
-  assert(screenGuard.operation == GUARD_NOR_MODE && toMcu.find("+screen_recover:1") == std::string::npos);
-  toMcu.clear();
+  assert(!screenImage.active && !screenImage.live && screenOtaPrepare.phase == 1);
+  assert(screenGuard.operation == GUARD_RESET);
+  assert(toMcu.find("+screen_recover:1") == std::string::npos);
+  toMcu.clear(); // The Guard RESET request has been delivered.
+
+  /* A changed session in held mode 3 is the reset-complete acknowledgement. */
+  assert(screenGuardAnnounce("3 87654321 0 3 30000 00000403 00001400 00003001 00000000"));
   screenOtaPreparePoll(testMillis);
-  assert(toMcu.empty() && !screenImage.active);
-  screenGuard.state = "complete"; screenGuard.result = GUARD_OK;
+  assert(screenOtaPrepare.phase == 2);
+  assert(screenGuard.operation == GUARD_NOR_MODE);
+  assert(screenGuard.session == 0x87654321);
+  assert(toMcu.find("+screen_recover:1") == std::string::npos);
+  toMcu.clear(); // The Quad request has been delivered.
+  screenOtaPreparePoll(testMillis); // Pending Quad request cannot start raw OTA.
+  assert(toMcu.find("+screen_recover:1") == std::string::npos);
+  screenGuard.state = "complete";
+  screenGuard.result = GUARD_OK;
   screenOtaPreparePoll(testMillis);
-  assert(!screenOtaPrepare.phase && screenImage.active && toMcu == "+screen_recover:1\r\n");
+  assert(!screenOtaPrepare.phase && screenImage.active && !screenImage.live);
+  assert(screenImage.installSession == 0x87654321);
+  assert(toMcu == "+screen_recover:1\r\n");
+  assert(screenOtaStageSessionValid());
   screenImage.active = false;
   toMcu.clear();
-  params["mode"] = "factory-bootstrap";
-  params["sha256"] = screenHex(screenImage.sha, 32);
-  assert(!strcmp(screenUpdateStart(params), "invalid_firmware"));
-  // Normal-mode upgrade must reset and explicitly select Quad before raw stage.
-  params.remove("sha256");
-  params["mode"] = "stage";
+
+  /* An MCU already in recovery must also ACK Quad before raw transfer. */
   screenGuard = {};
-  assert(screenGuardAnnounce("3 12345678 0 0 0 00000000 00000000 00000000 00000000"));
-  toMcu.clear();
+  assert(screenGuardAnnounce("3 12345678 0 3 30000 00000403 00001400 00003001 00000000"));
   assert(!strcmp(screenUpdateStart(params), "accepted"));
-  assert(screenOtaPrepare.phase == 1 && !screenImage.active && screenOtaPowerLeaseActive());
-  assert(toMcu.find("+screen_recover:1") == std::string::npos);
-  toMcu.clear();
-  screenOtaPreparePoll(testMillis);
-  assert(toMcu.empty() && screenOtaPrepare.phase == 1);
-  assert(screenGuardAnnounce("3 98765432 0 3 0 00000000 00000000 00000000 00000000"));
-  screenOtaPreparePoll(testMillis);
   assert(screenOtaPrepare.phase == 2 && screenGuard.operation == GUARD_NOR_MODE);
-  assert(!screenImage.active && toMcu.find("+screen_recover:1") == std::string::npos);
-  toMcu.clear();
-  screenGuard.state = "complete"; screenGuard.result = GUARD_OK;
+  assert(toMcu.find("+screen_recover:1") == std::string::npos);
+  toMcu.clear(); // The Quad request has been delivered.
+  screenGuard.state = "complete";
+  screenGuard.result = GUARD_OK;
   screenOtaPreparePoll(testMillis);
-  assert(!screenOtaPrepare.phase && screenImage.active && toMcu == "+screen_recover:1\r\n");
-  screenImage.active = false; toMcu.clear();
-  // A new ordinary session must not silently fall back to live-mode staging.
-  screenGuard = {};
-  assert(screenGuardAnnounce("3 12345678 0 0 0 00000000 00000000 00000000 00000000"));
+  assert(!screenOtaPrepare.phase && screenImage.active &&
+         toMcu == "+screen_recover:1\r\n");
+  screenImage.active = false;
   toMcu.clear();
+
+  /* A session change while waiting for Quad ACK must abort safely. */
+  screenGuard = {};
+  assert(screenGuardAnnounce("3 12345678 0 3 30000 00000403 00001400 00003001 00000000"));
   assert(!strcmp(screenUpdateStart(params), "accepted"));
-  assert(screenGuardAnnounce("3 98765432 0 0 0 00000000 00000000 00000000 00000000"));
+  assert(screenOtaPrepare.phase == 2 && screenGuard.operation == GUARD_NOR_MODE);
+  assert(screenGuardAnnounce("3 98765432 0 3 30000 00000403 00001400 00003001 00000000"));
   screenOtaPreparePoll(testMillis);
   assert(!screenOtaPrepare.phase && !screenImage.active &&
-         !strcmp(screenOtaErrorText(), "maintenance_not_held"));
-  screenOtaError = ""; toMcu.clear();
-  assert(screenGuardAnnounce("3 12345678 0 0 0 00000000 00000000 00000000 00000000"));
-  screenImage.installSession=screenGuard.session;
-  assert(screenGuardImageAnnounce("1 1944de2999b5433f27ce3137e404c9ca"));
-  assert(!screenLiveRepairMode());
-  screenLiveRepair=true;
-  assert(screenLiveRepairMode());
-  params["mode"]="stage-live-repair";params["sha256"]=screenHex(screenImage.sha,32);
-  assert(!strcmp(screenUpdateStart(params),"invalid_firmware")); // not the exact repair image
-  assert(screenGuardAnnounce("3 98765432 0 0 0 00000000 00000000 00000000 00000000"));
-  assert(!screenLiveRepairMode());
-  screenLiveRepair=false;
-  screenGuard = {};
-  screenRecovering = false;
-  // Isolate the following production maintenance receiver test from queued
-  // Guard requests generated by the preceding start-path scenarios.
-  assert(!screenImage.active && !screenOtaPrepare.phase);
+         !strcmp(screenOtaErrorText(), "maintenance_session_changed"));
+  screenOtaError = "";
   toMcu.clear();
-  toEsp.clear();
+
+  /* A normal Guard operation already pending must block reset/start. */
+  screenGuard = {};
+  assert(screenGuardAnnounce("3 12345678 0 0 0 00000000 00000000 00000000 00000000"));
+  toMcu.clear();
+  screenGuard.state = "pending";
+  assert(!strcmp(screenUpdateStart(params), "busy"));
+  assert(!screenImage.active && !screenOtaPrepare.phase);
+
+  /* A stale heartbeat cannot authorize the first reset request. */
+  screenGuard.state = "ready";
+  testMillis += 16000;
+  assert(!strcmp(screenUpdateStart(params), "not_ready"));
+  assert(!screenImage.active && !screenOtaPrepare.phase);
+  screenRecovering = false;
 }
 static screen_guard guard;
 static unsigned restartCalls=0;
@@ -524,6 +527,14 @@ int main(int argc, char **argv) {
     assert(!strcmp(screenImage.state, screenImage.bootstrap ? "factory_installing" : "staged_verified"));
     assert(image ==
            std::vector<uint8_t>(nor.begin(), nor.begin() + image.size()));
+    if (pass != 2) {
+      /* The host explicitly cancels this staged image before the next pass. */
+      toMcu = "+download_bin:ERROR<0070>\r\n";
+      pump(m);
+      assert(!m.staged && !maintenance_media_blocked(&m));
+      screenImage.state = "cancelled";
+      assert(!screenOtaPowerLeaseActive());
+    }
   }
   screenImage.bootstrap = false;
   /* Both staging and installation retain exclusive UART ownership. */

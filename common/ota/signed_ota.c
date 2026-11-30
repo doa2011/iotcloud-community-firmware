@@ -62,7 +62,8 @@ static bool authenticate(signed_ota *s)
         else if (ended || h[i]<33 || h[i]>126) return false;
     }
     if (!ended || !h[64]) return false;
-    for (i=0;i<OTA_KEY_COUNT;i++) if (ota_keys[i].id==read32(h+12)) key=ota_keys[i].public_key;
+    for (i=0;i<OTA_KEY_COUNT;i++) if (ota_keys[i].id==read32(h+12) &&
+        (!ota_keys[i].model || ota_keys[i].model==s->model)) key=ota_keys[i].public_key;
     if (!key) return false;
     bool hashed=!(SHA256Reset(&sha) ||
         SHA256Input(&sha,(const uint8_t *)"PHICOMM-OTA-V1",sizeof("PHICOMM-OTA-V1")-1) ||

@@ -212,6 +212,7 @@ static bool screenOtaCommand(const String &cmd, const String &arg) {
   }
   screenImage.active = false;
   screenImage.pending = false;
+  screenImage.live = false;
   screenImage.state = "cancelled";
   screenReply(cmd);
   return true;
