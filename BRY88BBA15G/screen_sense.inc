@@ -5,8 +5,53 @@ static struct {
  bool pending=false,active=false,have=false;
  const char *state="idle";
 } screenSense;
+/* Version 2 preview messages have independent receipts from NOR installer. */
+static struct {
+ uint32_t request=0,session=0,deadline=0,at=0,remaining=0;
+ uint32_t bank=0,entries=0,bytes=0,hits=0,misses=0,errors=0,draws=0,tracks=0;
+ uint8_t mode=0,code=0;
+ bool pending=false,have=false;
+ const char *state="idle";
+} screenSensePreview;
+static void screenSensePreviewGet(JsonObject out){
+ out["supported"]=screenSensePreview.have&&screenSensePreview.session==screenBridge.session;
+ out["state"]=screenSensePreview.state;
+ out["session"]=screenSensePreview.session;out["request"]=screenSensePreview.request;
+ out["code"]=screenSensePreview.code;out["mode"]=screenSensePreview.mode;
+ uint32_t age=millis()-screenSensePreview.at;
+ out["remaining_ms"]=age<screenSensePreview.remaining?screenSensePreview.remaining-age:0;
+ out["age_ms"]=age;
+ out["bank_state"]=screenSensePreview.bank;out["entries"]=screenSensePreview.entries;
+ out["cache_bytes"]=screenSensePreview.bytes;out["cache_capacity"]=16384;
+ out["hits"]=screenSensePreview.hits;out["misses"]=screenSensePreview.misses;
+ out["errors"]=screenSensePreview.errors;out["draw_calls"]=screenSensePreview.draws;
+ out["tracks"]=screenSensePreview.tracks;
+}
+static bool screenSensePreviewSend(unsigned op,unsigned mode){
+ uint8_t p[12]={0x39,2,(uint8_t)op};
+ if(!++screenSensePreview.request)++screenSensePreview.request;
+ scene_put32(p+4,screenSensePreview.request);scene_put32(p+8,mode);
+ if(!bry_bridge_send(&screenBridge,p,sizeof(p),SCREEN_CAP_SENSE_INSTALL))return false;
+ screenSensePreview.session=screenBridge.session;screenSensePreview.pending=true;
+ screenSensePreview.deadline=millis()+5000;screenSensePreview.state="pending";
+ return true;
+}
+static void screenSensePreviewReceive(const uint8_t *p,size_t n){
+ if(n!=44||p[1]!=2||p[2]>1||p[3]>8||!screenSensePreview.pending||
+    scene_u32(p+4)!=screenSensePreview.request||screenSensePreview.session!=screenBridge.session)return;
+ screenSensePreview.pending=false;screenSensePreview.have=true;screenSensePreview.at=millis();
+ screenSensePreview.code=p[2];screenSensePreview.mode=p[3];
+ screenSensePreview.state=p[2]?"mcu_rejected":"complete";
+ screenSensePreview.remaining=scene_u32(p+8);screenSensePreview.bank=scene_u32(p+12);
+ screenSensePreview.entries=scene_u32(p+16);screenSensePreview.bytes=scene_u32(p+20);
+ screenSensePreview.hits=scene_u32(p+24);screenSensePreview.misses=scene_u32(p+28);
+ screenSensePreview.errors=scene_u32(p+32);screenSensePreview.draws=scene_u32(p+36);
+ screenSensePreview.tracks=scene_u32(p+40);
+ invalidateBusinessStatusCache();
+}
 static bool screenSenseBusy(){return screenSense.active||screenSense.pending;}
 static void screenSenseReceive(const uint8_t *p,size_t n){
+ if(n>=2&&p[1]==2){screenSensePreviewReceive(p,n);return;}
  if(n!=20||p[1]!=1||p[2]>1||p[3]>7||scene_u32(p+4)!=screenSense.request||
     screenSense.session!=screenBridge.session)return;
  screenSense.pending=false;screenSense.have=true;screenSense.code=p[2];
@@ -36,6 +81,12 @@ static void screenSenseGet(JsonObject out){
  out["crc"]=screenSense.crc;out["scanned"]=screenSense.scanned;
 }
 static void screenSensePoll(uint32_t now){
+ if(screenSensePreview.session!=screenBridge.session){
+  screenSensePreview={};screenSensePreview.session=screenBridge.session;
+ }
+ if(screenSensePreview.pending&&(int32_t)(now-screenSensePreview.deadline)>=0){
+  screenSensePreview.pending=false;screenSensePreview.state="timeout";
+ }
  if(screenSense.session!=screenBridge.session){
   screenSense.pending=screenSense.active=screenSense.have=false;
   screenSense.state="idle";screenSense.session=screenBridge.session;
@@ -45,6 +96,28 @@ static void screenSensePoll(uint32_t now){
  }
 }
 static const char *screenSenseCommand(const String &action,JsonObjectConst params,JsonObject out){
+ if(action.startsWith("screen.sense.preview.")){
+  if(action=="screen.sense.preview.receipt.get"){
+   if(params.size())return "invalid_params";
+   screenSensePreviewGet(out);return "ok";
+  }
+  if(!(screenBridge.capabilities&SCREEN_CAP_SENSE_INSTALL))return "unsupported";
+  if(screenSensePreview.pending||screenSenseBusy()||screenImage.active||screenRecovering||
+     screenUploadBusy||screenFont.active||screenFont.pending||screenWallpaper.active||screenWallpaper.pending)return "busy";
+  unsigned op=0,mode=0;
+  if(action=="screen.sense.preview.start"){
+   if(params.size()!=1||!params["mode"].is<unsigned>())return "invalid_params";
+   mode=params["mode"].as<unsigned>();if(mode<1||mode>8)return "invalid_params";
+   if(!screenSensePreview.have||screenSensePreview.session!=screenBridge.session)return "not_ready";
+   op=1;
+  }else if(action=="screen.sense.preview.stop"){
+   if(params.size())return "invalid_params";op=2;
+  }else if(action=="screen.sense.preview.get"){
+   if(params.size())return "invalid_params";
+  }else return "unknown_action";
+  if(!screenSensePreviewSend(op,mode))return "busy";
+  screenSensePreviewGet(out);return "ok";
+ }
  if(action=="screen.sense.receipt.get"){
   // Explicit read-only receipt endpoint. It never allocates a new MCU request.
   if(params.size())return "invalid_params";
