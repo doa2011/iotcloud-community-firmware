@@ -6,8 +6,12 @@ python3 tools/ota/package.py --key /path/outside/repository/release-key.pem \
   phicomm_tc1_a1.ota.bin.raw phicomm_tc1_a1.ota.bin.signed
 ```
 
-Models: `tc1`, `m1`, `a1`; key_id defaults to 1. The key must match
-`common/ota/keyring.h`. CI only signs tested `v*` tags on main ancestry.
+Models: `tc1`, `m1`, `a1`, `daikin`, `bry88bba15g`; key_id defaults to 1. The key must match
+`common/ota/keyring.h` and be trusted for the selected model. Key ID 1 retains its
+existing shared scope. Key ID 2 is restricted in firmware to G3 model ID 6
+(`bry88bba15g`); use `--key-id 2` only for G3 packages. Other product models
+reject ID 2 even when the ECDSA signature is otherwise valid. CI only signs
+tested `v*` tags on main ancestry.
 The private key is never part of any build artifact. Preserve original raw
 `.ota.bin.raw` and `.all.bin` files for legacy bootstrapping and recovery.
 
