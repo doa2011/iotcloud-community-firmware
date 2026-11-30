@@ -517,6 +517,14 @@ int main(int argc, char **argv) {
     assert(!strcmp(screenImage.state, screenImage.bootstrap ? "factory_installing" : "staged_verified"));
     assert(image ==
            std::vector<uint8_t>(nor.begin(), nor.begin() + image.size()));
+    if (pass != 2) {
+      /* The host explicitly cancels this staged image before the next pass. */
+      toMcu = "+download_bin:ERROR<0070>\\r\\n";
+      pump(m);
+      assert(!m.staged && !maintenance_media_blocked(&m));
+      screenImage.state = "cancelled";
+      assert(!screenOtaPowerLeaseActive());
+    }
   }
   screenImage.bootstrap = false;
   /* Both staging and installation retain exclusive UART ownership. */
