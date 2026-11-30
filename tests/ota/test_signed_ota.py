@@ -22,7 +22,16 @@ class SignedOTA(unittest.TestCase):
         cls.key = ec.generate_private_key(ec.SECP256R1())
         public = cls.key.public_key().public_numbers()
         raw = public.x.to_bytes(32, 'big') + public.y.to_bytes(32, 'big')
-        (d/'keyring.h').write_text('#include <stdint.h>\n#define OTA_KEY_COUNT 1\nstatic const struct {uint32_t id; uint8_t public_key[64];} ota_keys[]={ {1, {' + ','.join(str(x) for x in raw) + '}} };')
+        cls.key2 = ec.generate_private_key(ec.SECP256R1())
+        public2 = cls.key2.public_key().public_numbers()
+        raw2 = public2.x.to_bytes(32, 'big') + public2.y.to_bytes(32, 'big')
+        cls.test_keyring = d/'keyring.h'
+        cls.test_keyring.write_text(
+            '#include <stdint.h>\\n#define OTA_KEY_COUNT 2\\n'
+            'typedef struct {uint32_t id; uint16_t model; uint8_t public_key[64];} ota_trusted_key;\\n'
+            'static const ota_trusted_key ota_keys[]={ '
+            '{1, 0, {' + ','.join(str(x) for x in raw) + '}}, '
+            '{2, 6, {' + ','.join(str(x) for x in raw2) + '}} };')
         (d/'signed_ota.c').write_text((ROOT/'common/ota/signed_ota.c').read_text())
         (d/'sha.h').write_text('''#include <openssl/sha.h>
 typedef SHA256_CTX SHA256Context;
