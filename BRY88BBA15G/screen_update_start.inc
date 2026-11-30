@@ -1,6 +1,5 @@
 /* Start the shared UART owner after validating the explicit installation path.
- * Normal application sessions enter maintenance in place: no pre-OTA reset,
- * no early-recovery SDRAM window. Recovery sessions retain the guarded NOR path. */
+ * Community OTA leaves the normal app and stages only in held recovery mode. */
 static const char *screenUpdateStart(JsonObjectConst params) {
   String mode = params["mode"] | "";
   bool bootstrap = mode == "factory-bootstrap";
@@ -91,28 +90,14 @@ static const char *screenUpdateStart(JsonObjectConst params) {
     return "accepted";
   }
 
-  bool sent;
-  if (bootstrap) {
-    DynamicJsonDocument request(512);
-    request["client_token"] = "iotcloud-bootstrap-" + String(millis());
-    JsonObject data = request.createNestedObject("data");
-    data["upgrade_method"] = 1;
-    JsonObject target = data.createNestedArray("upgrade_info").createNestedObject();
-    target["device_type"] = "SENSOR3_MCU";
-    target["to_version"] = "SV.99.00.01.00";
-    sent = screenDelivery(screenRoot() + "/mqtt/service/ota", request, 0);
-  } else {
-    if (!screenOtaStageSessionValid()) {
-      screenImage.active = false;
-      screenImage.live = false;
-      screenImage.state = "install_failed";
-      screenOtaError = "maintenance_session_changed";
-      invalidateBusinessStatusCache();
-      return "not_ready";
-    }
-    screenOtaTraceMark("live_stage_request");
-    sent = screenSend("\r\n+screen_recover:1\r\n");
-  }
+  DynamicJsonDocument request(512);
+  request["client_token"] = "iotcloud-bootstrap-" + String(millis());
+  JsonObject data = request.createNestedObject("data");
+  data["upgrade_method"] = 1;
+  JsonObject target = data.createNestedArray("upgrade_info").createNestedObject();
+  target["device_type"] = "SENSOR3_MCU";
+  target["to_version"] = "SV.99.00.01.00";
+  bool sent = screenDelivery(screenRoot() + "/mqtt/service/ota", request, 0);
   if (!sent) {
     screenImage.active = false;
     screenImage.live = false;
@@ -123,8 +108,8 @@ static const char *screenUpdateStart(JsonObjectConst params) {
   return "accepted";
 }
 
-// Recovery-mode preparation: require an acknowledged Quad switch in the
-// current session. Normal-mode OTA bypasses this phase and never resets first.
+// Prepare from normal mode via GUARD_RESET, then require the recovery-session
+// SFC Quad ACK before the raw maintenance receiver is started.
 static void screenOtaPrepareFail(const char *error) {
   screenOtaTraceMark(error);
   screenOtaPrepare = {};
