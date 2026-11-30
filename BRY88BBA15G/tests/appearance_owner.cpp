@@ -18,6 +18,8 @@ static unsigned screenAppearanceAttempts;
 static const char *screenAppearanceError="";
 static bool screenRecovering,screenUploadBusy,saveOk=true,sendOk=true;
 static struct {bool active=false;}screenImage;
+static bool otaInstallLease;
+static bool screenOtaPowerLeaseActive(){return screenImage.active||otaInstallLease;}
 static uint32_t ms;
 static unsigned saves;
 static std::vector<uint8_t> sent;
@@ -143,6 +145,17 @@ int main(){
  params.clear();assert(!strcmp(previewCall("screen.sense.preview.stop"),"ok"));
  pa[3]=0;scene_put32(pa+4,screenSensePreview.request);scene_put32(pa+8,0);
  screenSenseReceive(pa,sizeof(pa));assert(screenSensePreview.mode==0&&screenSense.request==installReceipt);
+ // Explicit resource replacement uses the begin offset flag, not arbitrary NOR addresses.
+ uint8_t senseHeader[16]={};memcpy(senseHeader,"IOTSNS01",8);scene_put32(senseHeader+8,39);senseHeader[12]=1;
+ params.clear();params["header"]=screenBase64(senseHeader,16);params["crc32"]=123;params["replace"]=1;
+ otaInstallLease=true;assert(!strcmp(previewCall("screen.sense.begin"),"busy"));otaInstallLease=false;
+ params["replace"]=2;assert(!strcmp(previewCall("screen.sense.begin"),"invalid_params"));params["replace"]=1;
+ assert(!strcmp(previewCall("screen.sense.begin"),"ok"));p=payload();
+ assert(p.size()==32&&p[0]==0x39&&p[2]==WP_BEGIN&&scene_u32(p.data()+8)==1);
+ sa[3]=7;scene_put32(sa+4,screenSense.request);scene_put32(sa+8,16);screenSenseReceive(sa,20);
+ assert(screenSense.active&&!screenSense.pending);
+ params.clear();assert(!strcmp(previewCall("screen.sense.cancel"),"ok"));
+ sa[3]=5;scene_put32(sa+4,screenSense.request);screenSenseReceive(sa,20);assert(!screenSenseBusy());
 
 
 }
