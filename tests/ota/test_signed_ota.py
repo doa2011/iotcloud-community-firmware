@@ -27,8 +27,8 @@ class SignedOTA(unittest.TestCase):
         raw2 = public2.x.to_bytes(32, 'big') + public2.y.to_bytes(32, 'big')
         cls.test_keyring = d/'keyring.h'
         cls.test_keyring.write_text(
-            '#include <stdint.h>\\n#define OTA_KEY_COUNT 2\\n'
-            'typedef struct {uint32_t id; uint16_t model; uint8_t public_key[64];} ota_trusted_key;\\n'
+            '#include <stdint.h>\n#define OTA_KEY_COUNT 2\n'
+            'typedef struct {uint32_t id; uint16_t model; uint8_t public_key[64];} ota_trusted_key;\n'
             'static const ota_trusted_key ota_keys[]={ '
             '{1, 0, {' + ','.join(str(x) for x in raw) + '}}, '
             '{2, 6, {' + ','.join(str(x) for x in raw2) + '}} };')
