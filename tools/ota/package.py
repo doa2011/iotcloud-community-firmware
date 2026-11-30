@@ -47,7 +47,7 @@ def trusted_public_key(key_id=1, keyring_path=None, model=None):
     keyring_path = keyring_path or Path(__file__).resolve().parents[2] / 'common/ota/keyring.h'
     keyring = Path(keyring_path).read_text()
     matches = re.findall(
-        r'\\{\\s*' + str(key_id) + r'\\s*,\\s*(?:(\\d+)\\s*,\\s*)?\\{([^}]+)\\}\\s*\\}',
+        r'\{\s*' + str(key_id) + r'\s*,\s*(?:(\d+)\s*,\s*)?\{([^}]+)\}\s*\}',
         keyring)
     if len(matches) != 1:
         raise ValueError(f'Expected one trusted OTA key with id {key_id}')
