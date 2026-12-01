@@ -304,7 +304,11 @@ static const char *screenGuardRequest(unsigned op, uint32_t offset, unsigned n,
 }
 static const char *screenRecoveryRestart(JsonObjectConst params, JsonObject data) {
   if(params.size())return "invalid_params";
-  if(!screenGuardAvailable() || !screenGuard.activation || !screenGuard.mode)
+  // Guard remains the MCU's reset owner after normal startup as well as in
+  // its maintenance window. Do not require a nonzero recovery mode: mode 0
+  // is the ordinary running state and supports an authenticated screen-only
+  // restart without toggling the AM1008L module-enable pin.
+  if(!screenGuardAvailable() || !screenGuard.activation)
     return "not_ready";
   if(screenOtaPowerLeaseActive())return "busy";
   const char *result=screenGuardRequest(GUARD_RESTART,0,0,data);
