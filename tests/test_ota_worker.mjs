@@ -111,6 +111,6 @@ test('G3 custom OTA catalog exposes only allowlisted manifests and immutable bui
   assert.equal(a.headers.get('Content-Length'),'4');assert.match(a.headers.get('Cache-Control'),/max-age=31536000/);
   assert.deepEqual(Buffer.from(await a.arrayBuffer()),method==='HEAD'?Buffer.alloc(0):image);
  }
- for(const path of ['/g3/private/manifest.json','/g3/dev/manifest.json/extra','/g3/dev/build-123/../manifest.json','/g3/dev/build-x/screen.bin','/g3/dev/build-123/unknown'])
+ for(const path of ['/g3/private/manifest.json','/g3/dev/manifest.json/extra','/g3/dev/build-123/screen_firmware.bin/extra','/g3/dev/build-x/screen.bin','/g3/dev/build-123/unknown'])
   assert.equal((await worker.fetch(new Request('https://ota'+path),storage)).status,404);
 });
