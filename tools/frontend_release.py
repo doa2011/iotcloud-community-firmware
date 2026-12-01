@@ -42,6 +42,9 @@ def download(lock):
     # The release API avoids failures on GitHub's browser download redirect.
     api = f"https://api.github.com/repos/{lock['repository']}/releases"
     headers = {'User-Agent': 'phicomm-frontend-build', 'Accept': 'application/vnd.github+json'}
+    token = os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN')
+    if token:
+        headers['Authorization'] = 'Bearer ' + token
     with urlopen(Request(f"{api}/tags/{lock['release']}", headers=headers), timeout=120) as response:
         release = json.load(response)
     assets = [asset for asset in release['assets']

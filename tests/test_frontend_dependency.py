@@ -3,6 +3,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tarfile
@@ -51,6 +52,26 @@ class FrontendDependencyTests(unittest.TestCase):
 
     def missing(self, code=404):
         return HTTPError('https://github.com/release', code, 'missing', {}, None)
+
+    def test_release_download_uses_github_token_for_api_and_asset(self):
+        release = {
+            'draft': False, 'tag_name': self.lock['release'],
+            'assets': [{'id': 123, 'name': self.lock['asset'], 'state': 'uploaded'}],
+        }
+        requests = []
+        responses = [io.BytesIO(json.dumps(release).encode()), io.BytesIO(self.data)]
+
+        def open_request(request, timeout):
+            requests.append(request)
+            self.assertEqual(timeout, 120)
+            return responses.pop(0)
+
+        with patch.dict(os.environ, {'GH_TOKEN': 'test-token'}, clear=True), \
+                patch.object(frontend_release, 'urlopen', side_effect=open_request):
+            self.assertEqual(frontend_release.download(self.lock), self.data)
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(requests[0].get_header('Authorization'), 'Bearer test-token')
+        self.assertEqual(requests[1].get_header('Authorization'), 'Bearer test-token')
 
     def test_release_is_verified_without_building_source(self):
         with patch.object(prepare_frontend, 'download', return_value=self.data), \

@@ -92,6 +92,7 @@ jobs:
           python3 build/ci-protocols/tools/validate.py --consumer .
       - name: Prepare exact frontend archive
         env:
+          GH_TOKEN: ${{ github.token }}
           # Main/tag builds and fork PRs always require the published release.
           # Trusted feature/hotfix pushes may rebuild the exact locked commit
           # when its immutable release has not yet been published. Main, dev,
