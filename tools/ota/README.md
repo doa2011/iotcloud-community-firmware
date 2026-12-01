@@ -21,14 +21,13 @@ built native OTA image. Tests generate their own temporary keys. Hardware timing
 stack/heap and power interruption tests remain separate acceptance activities.
 
 
-## G3 BRY88BBA15G MCU development OTA
+## G3 BRY88BBA15G screen MCU OTA
 
-The dedicated G3 development catalog is served by the existing Cloudflare OTA Worker and R2 bucket:
+The screen MCU firmware is published directly to the existing OTA server:
 
-- Catalog: `https://phicomm.fjrcn.com/g3/dev/manifest.json`
-- Source/base URL for the G3 custom OTA page: `https://phicomm.fjrcn.com`
-- Channel: `dev`
+- Latest manifest: `https://phicomm.fjrcn.com/g3/screen-mcu/latest.json`
+- The manifest's `url` field points to the current immutable `screen_firmware.bin`.
+- The Worker sends `Cache-Control: no-store`, `CDN-Cache-Control: no-store` and `Surrogate-Control: no-store` for both files.
+- No stable/beta/dev channel, Pages mirror, GitHub Release download endpoint, or domestic cache is used as the OTA delivery path.
 
-The MCU sync workflow polls the public screen-MCU GitHub Releases every 15 minutes. It accepts only a release whose `manifest.json` identifies `BRY88BBA15G-screen`, marks the image `installable: true`, and matches the exact 421,888-byte BIN size and SHA-256. It uploads an immutable `build-N` directory first and publishes the short-lived manifest pointer last. The worker serves only the allowlisted `g3/{stable,beta,dev}` catalog paths.
-
-Screen-MCU fixes are published as immutable GitHub Releases after the screen contract CI succeeds on `fix/**`, `hotfix/**`, or `release/screen-*` branches. The scheduled sync then makes the newest eligible image available in the G3 `dev` channel. This is a development catalog, separate from the signed production `stable.json` channel; it does not replace the ESP32 firmware release or claim hardware acceptance. The G3 custom OTA source can be configured once to the base URL above and channel `dev`.
+The screen-MCU repository's successful CI workflow uploads the verified 421,888-byte application directly to the existing `phicomm-ota` R2 bucket. It verifies the public file first and updates the single `latest.json` pointer last. See `docs/validation/g3-screen-mcu-direct-ota.md` for the full flow.

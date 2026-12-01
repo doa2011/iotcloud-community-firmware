@@ -53,21 +53,27 @@ export default {
         const key = path.slice(1);
         const notesIndex = key === 'releases/notes/index.json';
         const notesManifest = /^releases\/notes\/manifest\.[a-f0-9]{64}\.json$/.test(key);
-        const g3Manifest = /^g3\/(stable|beta|dev)\/manifest\.json$/.test(key);
-        const g3Asset = /^g3\/(stable|beta|dev)\/build-\d+\/[A-Za-z0-9_.-]+$/.test(key);
+        const g3ScreenLatest = key === 'g3/screen-mcu/latest.json';
+        const g3ScreenAsset = /^g3\/screen-mcu\/[0-9a-f]{40}\/screen_firmware\.bin$/.test(key);
         if (key !== 'releases/index.json' && key !== 'releases/candidates.json' &&
-            !notesIndex && !notesManifest && !g3Manifest && !g3Asset &&
+            !notesIndex && !notesManifest && !g3ScreenLatest && !g3ScreenAsset &&
             !/^releases\/v\d+\.\d+\.\d+(?:-rc(?:\.\d+)?)?\/[A-Za-z0-9_.-]+$/.test(key))
           return new Response('Not found', {status:404,headers});
         const object = await env.RELEASES.get(key);
         if (!object) return new Response('Not found', {status:404,headers});
         object.writeHttpMetadata(new Headers());
         type = key.endsWith('.msgpack') ? 'application/msgpack' : key.endsWith('.json') ? type : key.endsWith('.md') ? 'text/plain; charset=utf-8' : key.endsWith('.html') ? 'text/html; charset=utf-8' : 'application/octet-stream';
-        ttl = key === 'releases/index.json' || key === 'releases/candidates.json' || notesIndex || g3Manifest ? 60 : 31536000;
+        ttl = key === 'releases/index.json' || key === 'releases/candidates.json' || notesIndex ? 60 : 31536000;
         headers['Content-Length'] = String(object.size);
         headers.ETag = object.httpEtag;
         headers['Content-Type'] = type;
-        headers['Cache-Control'] = `public, max-age=${ttl}, no-transform`;
+        if (g3ScreenLatest || g3ScreenAsset) {
+          headers['Cache-Control'] = 'no-store, max-age=0';
+          headers['CDN-Cache-Control'] = 'no-store';
+          headers['Surrogate-Control'] = 'no-store';
+        } else {
+          headers['Cache-Control'] = `public, max-age=${ttl}, no-transform`;
+        }
         return new Response(request.method === 'HEAD' ? null : object.body, {headers});
       }
       headers['Content-Type'] = type;

@@ -92,25 +92,39 @@ test('S30 native RBL metadata follows its channel and rejects signed-image varia
   assert.equal((await worker.fetch(new Request('http://ota'+route),storage)).status,404);
 });
 
-test('G3 custom OTA catalog exposes only allowlisted manifests and immutable build assets',async()=>{
- const manifest=Buffer.from(JSON.stringify({schema:1,model:'BRY88BBA15G',channel:'dev',build:123,components:{mcu:{version:'0.0.0-abcdef',size:4,sha256:'a'.repeat(64),url:'build-123/screen_firmware.bin'}}}));
+test('G3 screen MCU is served directly from one OTA pointer without any cache',async()=>{
+ const commit='a'.repeat(40);
+ const manifest=Buffer.from(JSON.stringify({schema:1,model:'BRY88BBA15G',component:'screen-mcu',commit,
+  path:'/g3/screen-mcu/'+commit+'/screen_firmware.bin',size:4,sha256:'a'.repeat(64)}));
  const image=Buffer.from([1,2,3,4]);
  const storage={RELEASES:{async get(key){
-  if(key==='g3/dev/manifest.json')return {size:manifest.length,body:manifest,httpEtag:'"g3-manifest"',writeHttpMetadata(){}};
-  if(key==='g3/dev/build-123/screen_firmware.bin')return {size:image.length,body:image,httpEtag:'"g3-image"',writeHttpMetadata(){}};
+  if(key==='g3/screen-mcu/latest.json')return {size:manifest.length,body:manifest,httpEtag:'"latest"',writeHttpMetadata(){}};
+  if(key==='g3/screen-mcu/'+commit+'/screen_firmware.bin')return {size:image.length,body:image,httpEtag:'"image"',writeHttpMetadata(){}};
   return null;
  }}};
  for(const method of ['GET','HEAD']){
-  const m=await worker.fetch(new Request('https://ota/g3/dev/manifest.json',{method}),storage);
-  assert.equal(m.status,200);assert.equal(m.headers.get('Content-Type'),'application/json; charset=utf-8');
-  assert.equal(m.headers.get('Content-Length'),String(manifest.length));assert.match(m.headers.get('Cache-Control'),/max-age=60/);
-  assert.equal(m.headers.get('Access-Control-Allow-Origin'),'*');
-  assert.deepEqual(Buffer.from(await m.arrayBuffer()),method==='HEAD'?Buffer.alloc(0):manifest);
-  const a=await worker.fetch(new Request('https://ota/g3/dev/build-123/screen_firmware.bin',{method}),storage);
-  assert.equal(a.status,200);assert.equal(a.headers.get('Content-Type'),'application/octet-stream');
-  assert.equal(a.headers.get('Content-Length'),'4');assert.match(a.headers.get('Cache-Control'),/max-age=31536000/);
-  assert.deepEqual(Buffer.from(await a.arrayBuffer()),method==='HEAD'?Buffer.alloc(0):image);
+  const latest=await worker.fetch(new Request('https://ota/g3/screen-mcu/latest.json',{method}),storage);
+  assert.equal(latest.status,200);
+  assert.equal(latest.headers.get('Content-Type'),'application/json; charset=utf-8');
+  assert.equal(latest.headers.get('Content-Length'),String(manifest.length));
+  assert.match(latest.headers.get('Cache-Control'),/no-store/);
+  assert.equal(latest.headers.get('CDN-Cache-Control'),'no-store');
+  assert.equal(latest.headers.get('Surrogate-Control'),'no-store');
+  assert.deepEqual(Buffer.from(await latest.arrayBuffer()),method==='HEAD'?Buffer.alloc(0):manifest);
+  const asset=await worker.fetch(new Request('https://ota/g3/screen-mcu/'+commit+'/screen_firmware.bin',{method}),storage);
+  assert.equal(asset.status,200);
+  assert.equal(asset.headers.get('Content-Type'),'application/octet-stream');
+  assert.equal(asset.headers.get('Content-Length'),'4');
+  assert.match(asset.headers.get('Cache-Control'),/no-store/);
+  assert.equal(asset.headers.get('CDN-Cache-Control'),'no-store');
+  assert.deepEqual(Buffer.from(await asset.arrayBuffer()),method==='HEAD'?Buffer.alloc(0):image);
  }
- for(const path of ['/g3/private/manifest.json','/g3/dev/manifest.json/extra','/g3/dev/build-123/screen_firmware.bin/extra','/g3/dev/build-x/screen.bin','/g3/dev/build-123/unknown'])
-  assert.equal((await worker.fetch(new Request('https://ota'+path),storage)).status,404);
+ for(const path of [
+  '/g3/screen-mcu/latest.json/extra',
+  '/g3/screen-mcu/not-a-commit/screen_firmware.bin',
+  '/g3/screen-mcu/'+commit+'/other.bin',
+  '/g3/dev/manifest.json',
+  '/g3/stable/manifest.json',
+  '/g3/beta/manifest.json'
+ ])assert.equal((await worker.fetch(new Request('https://ota'+path),storage)).status,404);
 });

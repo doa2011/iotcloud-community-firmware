@@ -1,6 +1,12 @@
 name: Deploy OTA Worker routes
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "infra/ota-worker/src.js"
+      - "tools/ota/deploy_g3_worker.py"
+      - ".github/workflows/deploy-g3-ota-worker.yml"
   workflow_dispatch:
 
 permissions:
