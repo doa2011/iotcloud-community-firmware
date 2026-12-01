@@ -273,7 +273,6 @@ static String backupExecute(){
         screenConfigBackupVerify(backup.as<JsonObjectConst>());
     const bool envelopeValid = basicEnvelope||fullEnvelope;
 #else
-    const bool basicEnvelope = false;
     const bool envelopeValid = backup["schema"]==1;
 #endif
     if(error||!backup.is<JsonObject>()||!envelopeValid||
