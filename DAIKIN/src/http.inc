@@ -1,3 +1,6 @@
+#ifdef IOTCLOUD_BRY88_SCREEN
+#include "../../BRY88BBA15G/backup_json.h"
+#endif
 static esp_err_t jsonResponse(httpd_req_t *req,const char *status,const String &body){
   httpd_resp_set_hdr(req,"Access-Control-Allow-Origin","*");httpd_resp_set_status(req,status);httpd_resp_set_type(req,"application/msgpack");httpd_resp_set_hdr(req,"Cache-Control","no-store");
   httpd_resp_set_hdr(req,"X-Content-Type-Options","nosniff");
@@ -57,6 +60,9 @@ static volatile bool webPending=false,webDone=true;
 static volatile bool otaActive=false;
 static String webBody,webResult;
 static unsigned webOperation=0;
+#ifdef IOTCLOUD_BRY88_SCREEN
+static bool webBackupBasic=false;
+#endif
 static ph_auth_context webAuthContext;
 static bool webAuthRequired=false;
 #ifdef IOTCLOUD_BRY88_SCREEN
@@ -168,6 +174,27 @@ static String backupExecute(){
     // The HTTP owner has queued this export; the prior response is no longer
     // in use. Release it before reserving the new envelope and output.
     webResult=String();
+#ifdef IOTCLOUD_BRY88_SCREEN
+    if(webBackupBasic){
+      DynamicJsonDocument out(4096);
+      if(!out.capacity())return "{\"code\":\"busy\",\"message\":\"basic backup allocation failed\"}";
+      out["schema"]=3;out["scope"]="basic";out["model"]="daikin";
+      out["variant"]=DAIKIN_VARIANT;out["config_version"]=1;
+      out["firmware_version"]=version;out["hardware_model"]=hardwareModel;
+      JsonObject selected=out.createNestedObject("config");
+      selected["wifi"].set(config["wifi"]);
+      selected["mqtt"].set(config["mqtt"]);
+      selected["auth"].set(config["auth"]);
+      if(!backupJsonBasicConfigShape(selected.as<JsonObjectConst>())||
+         !validConfig(selected.as<JsonObjectConst>())||out.overflowed())
+        return "{\"code\":\"busy\",\"message\":\"basic backup config capture failed\"}";
+      const size_t length=measureJson(out);String text;
+      if(length>65536||!text.reserve(length))return "{\"code\":\"busy\",\"message\":\"basic backup output allocation failed\"}";
+      serializeJson(out,text);
+      if(text.length()!=length)return "{\"code\":\"busy\",\"message\":\"basic backup serialization incomplete\"}";
+      return text;
+    }
+#endif
     DynamicJsonDocument out(config.memoryUsage()+screenExtra+1024);
     if(!out.capacity())return "{\"code\":\"busy\",\"message\":\"backup envelope allocation failed\"}";
 #ifdef IOTCLOUD_BRY88_SCREEN
@@ -235,20 +262,52 @@ static String backupExecute(){
     // upload before allocating the decoded layout and rollback state.
     webBody=String();
 #endif
+    JsonObjectConst restored=backup["config"].as<JsonObjectConst>();
 #ifdef IOTCLOUD_BRY88_SCREEN
-    const bool envelopeValid = backup["schema"]==2 &&
+    const bool basicEnvelope = backup["schema"]==3 &&
+        String(backup["scope"]|"")=="basic" &&
+        String(backup["hardware_model"]|"")=="BRY88BBA15G" &&
+        backupJsonBasicConfigShape(restored);
+    const bool fullEnvelope = backup["schema"]==2 &&
         String(backup["hardware_model"]|"")=="BRY88BBA15G" &&
         screenConfigBackupVerify(backup.as<JsonObjectConst>());
+    const bool envelopeValid = basicEnvelope||fullEnvelope;
 #else
+    const bool basicEnvelope = false;
     const bool envelopeValid = backup["schema"]==1;
 #endif
     if(error||!backup.is<JsonObject>()||!envelopeValid||
       String(backup["model"]|"")!="daikin"||
       String(backup["variant"]|"")!=DAIKIN_VARIANT||
       backup["config_version"]!=1||
-      !validConfig(backup["config"].as<JsonObjectConst>()))
+      !validConfig(restored))
       return "{\"code\":\"invalid_backup\",\"message\":\"restore envelope, checksum or device config validation failed\"}";
-    auto restored=backup["config"].as<JsonObjectConst>();
+#ifdef IOTCLOUD_BRY88_SCREEN
+    if(basicEnvelope){
+      const char *restoredPassword=restored["auth"]["password"]|"";
+      if(strlen(restoredPassword)<8||strlen(restoredPassword)>32)
+        return "{\"code\":\"invalid_backup\",\"message\":\"basic backup requires a web password\"}";
+      const size_t candidateCapacity=config.memoryUsage()+
+          measureMsgPack(config.as<JsonObjectConst>())+512;
+      DynamicJsonDocument candidate(std::min(configCapacity,candidateCapacity));
+      if(!candidate.capacity()||
+         !backupJsonBasicConfigMerge(candidate,config.as<JsonObjectConst>(),restored))
+        return "{\"code\":\"busy\",\"message\":\"basic restore config allocation failed\"}";
+      if(!validConfig(candidate.as<JsonObjectConst>()))
+        return "{\"code\":\"invalid_backup\",\"message\":\"basic restore config validation failed\"}";
+      // All selected fields are now owned by candidate; release the mutable
+      // upload before committing the credential and NVS transaction.
+      webBody=String();
+      if(!saveConfigTransaction(candidate,true))
+        return "{\"code\":\"storage_error\"}";
+#ifdef IOTCLOUD_HUB
+      hubRestoreChanged();
+#endif
+      rebootAt=millis()+15000;
+      return "{\"code\":\"accepted\"}";
+    }
+#endif
+
 #ifdef IOTCLOUD_BRY88_SCREEN
     size_t candidateCapacity=restored.memoryUsage()+measureMsgPack(restored)+128;
 #else
@@ -295,6 +354,25 @@ static esp_err_t backupHandler(httpd_req_t *req){
   if(!passwordSet)return jsonResponse(req,"403 Forbidden","{\"code\":\"set_web_password_first\"}");
   if(webPending||!webDone)return jsonResponse(req,"409 Conflict","{\"code\":\"busy\"}");
   const bool restore=req->method==HTTP_POST;
+  bool basic=false;
+  if(!restore){
+    const size_t queryLength=httpd_req_get_url_query_len(req);
+    if(queryLength){
+      char query[64]={},scope[16]={};
+      if(queryLength>=sizeof(query)||
+         httpd_req_get_url_query_str(req,query,sizeof(query))!=ESP_OK||
+         httpd_query_key_value(query,"scope",scope,sizeof(scope))!=ESP_OK||
+         (strcmp(scope,"basic")&&strcmp(scope,"full")))
+        return jsonResponse(req,"400 Bad Request","{\"code\":\"invalid_params\",\"message\":\"Unsupported backup scope\"}");
+      if(strcmp(query,"scope=basic")&&strcmp(query,"scope=full"))
+        return jsonResponse(req,"400 Bad Request","{\"code\":\"invalid_params\",\"message\":\"Unsupported backup query\"}");
+#ifdef IOTCLOUD_BRY88_SCREEN
+      basic=strcmp(scope,"basic")==0;
+#else
+      if(!strcmp(scope,"basic"))return jsonResponse(req,"400 Bad Request","{\"code\":\"unsupported_action\"}");
+#endif
+    }
+  }
   #ifdef IOTCLOUD_BRY88_SCREEN
   const size_t requestLimit=65536;
 #else
@@ -308,7 +386,11 @@ static esp_err_t backupHandler(httpd_req_t *req){
   if(restore&&!body.reserve(left))return jsonResponse(req,"503 Service Unavailable","{\"code\":\"busy\",\"message\":\"restore upload allocation failed\"}");
   while(left){int n=httpd_req_recv(req,buffer,min(left,512));if(n<=0)return ESP_FAIL;buffer[n]=0;if(!body.concat(buffer,n))return jsonResponse(req,"503 Service Unavailable","{\"code\":\"busy\"}");left-=n;}
   if(!captureWebAuthorization(req))return ESP_OK;
-  webBody=std::move(body);webOperation=restore?2:1;webDone=false;
+  webBody=std::move(body);webOperation=restore?2:1;
+#ifdef IOTCLOUD_BRY88_SCREEN
+  webBackupBasic=!restore&&basic;
+#endif
+  webDone=false;
   portENTER_CRITICAL(&webMux);webPending=true;portEXIT_CRITICAL(&webMux);
   uint32_t started=millis();while(!webDone){if(uint32_t(millis()-started)>=10000)return jsonResponse(req,"503 Service Unavailable","{\"code\":\"timeout\"}");delay(1);}
   if(!restore&&webResult.startsWith("{\"schema\":")){
