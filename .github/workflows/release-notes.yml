@@ -58,6 +58,8 @@ jobs:
           python3 -m unittest tests.test_archive_pages tests.test_release_candidate
           python3 tests/test_publish_user_notes.py
           node --test tests/test_release_notes.cjs tests/test_release_notes_web.cjs
+          python3 tools/ota/test_g3_catalog.py
+          python3 -m unittest tests.test_g3_mcu_ota_sync
           node --test tests/test_ota_worker.mjs
       - name: Build the fixed historical snapshot
         run: python3 site/build.py build/pages
