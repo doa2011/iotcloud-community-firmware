@@ -49,10 +49,10 @@ static int xQueueReceive(QueueHandle_t,void *value,int){if(!queued)return 0;queu
 static std::vector<uint8_t> response,flash;
 static size_t position,cutoff=SIZE_MAX;
 static int httpStatus=200;static int64_t httpLength=-2;
-static bool tlsInsecure;
+static bool tlsInsecure,tlsCaConfigured,tlsCaBundleConfigured;static unsigned tlsHandshakeTimeout;
 static std::string requested;
 struct WiFiClient {void stop(){}size_t readBytes(uint8_t *bytes,size_t count){size_t n=std::min(count,std::min(response.size()-position,cutoff>position?cutoff-position:0));memcpy(bytes,response.data()+position,n);position+=n;return n;}};
-struct WiFiClientSecure:WiFiClient {void setInsecure(){tlsInsecure=true;}};
+struct WiFiClientSecure:WiFiClient {void setInsecure(){tlsInsecure=true;}void setCACert(const char*){tlsCaConfigured=true;}void setCACertBundle(const uint8_t*){tlsCaBundleConfigured=true;}void setHandshakeTimeout(unsigned seconds){tlsHandshakeTimeout=seconds;}};
 struct HTTPClient {
  WiFiClient stream;
  void end(){}void setConnectTimeout(int){}void setTimeout(int){}void setReuse(bool){}
@@ -82,14 +82,14 @@ bool signed_ota_finish(signed_ota*v){verifyCount++;return signatureValid&&v->rec
 #include "../online_ota.inc"
 static void command(const char*name,JsonObjectConst params,const char*expected){DynamicJsonDocument result(4096);assert(!strcmp(g3OnlineCommand(String(name),params,result.to<JsonObject>()),expected));}
 static void runTask(){inWorker=true;g3OnlineWorker(pendingTask);inWorker=false;g3OnlinePoll();assert(!g3OnlineBusy&&!g3Online.busy);}
-static void reset(){response.clear();flash.clear();requested.clear();cutoff=SIZE_MAX;httpLength=-2;httpStatus=200;activate=abortCount=endCount=verifyCount=beginPower=endPower=flashGateCalls=failGateAt=0;powerHealthy=powerReady=signatureValid=taskAccepted=true;inWorker=false;largest=48000;rebootAt=0;otaActive=g3OnlineBusy=false;g3Online={"idle","","github","","",0,false,false,false,false};}
+static void reset(){response.clear();flash.clear();requested.clear();cutoff=SIZE_MAX;httpLength=-2;httpStatus=200;tlsInsecure=tlsCaConfigured=tlsCaBundleConfigured=false;tlsHandshakeTimeout=0;activate=abortCount=endCount=verifyCount=beginPower=endPower=flashGateCalls=failGateAt=0;powerHealthy=powerReady=signatureValid=taskAccepted=true;inWorker=false;largest=48000;rebootAt=0;otaActive=g3OnlineBusy=false;g3Online={"idle","","github","","",0,false,false,false,false};}
 static void image(){response.resize(OTA_ENVELOPE_SIZE+4096);auto p=response.data()+OTA_ENVELOPE_SIZE;p[0]=0xe9;const uint8_t magic[]={0x32,0x54,0xcd,0xab};memcpy(p+32,magic,4);memcpy(p+80,app.project_name,32);memcpy(p+288,&daikin_target,64);}
 static void install(){g3Online.available=true;g3Online.size=response.size();strlcpy(g3Online.url,"https://example.test/release.signed",sizeof(g3Online.url));DynamicJsonDocument empty(64);command("ota.install",empty.to<JsonObject>(),"accepted");runTask();}
 int main(){
  DynamicJsonDocument params(256);params["source"]="github";
  // Actual MessagePack metadata passes through the production reader.
  DynamicJsonDocument manifest(2048);manifest["schema"]=1;manifest["tag"]="v1.0.0-rc.6";manifest["version"]="1.0.0-rc.6";manifest["commit"]=std::string(40,'a');manifest["model"]="bry88bba15g";manifest["firmware_variant"]="full";manifest["path"]="/releases/v1.0.0-rc.6/daikin_BRY88BBA15G.ota.bin.signed";manifest["size"]=5000;manifest["sha256"]=std::string(64,'b');manifest["release_log"]="/releases/v1.0.0-rc.6/notes.md";
- reset();response.resize(measureMsgPack(manifest));serializeMsgPack(manifest,response.data(),response.size());command("ota.check",params.as<JsonObjectConst>(),"accepted");runTask();assert(g3Online.available&&!strcmp(g3Online.version,"1.0.0-rc.6")&&tlsInsecure);assert(requested.find("/ota/candidate/bry88bba15g/full/latest.msgpack")!=std::string::npos);assert(!activate&&!beginPower);
+ reset();response.resize(measureMsgPack(manifest));serializeMsgPack(manifest,response.data(),response.size());command("ota.check",params.as<JsonObjectConst>(),"accepted");runTask();assert(g3Online.available&&!strcmp(g3Online.version,"1.0.0-rc.6")&&!tlsInsecure&&tlsCaConfigured&&tlsCaBundleConfigured&&tlsHandshakeTimeout==5);assert(requested.find("/ota/candidate/bry88bba15g/full/latest.msgpack")!=std::string::npos);assert(!activate&&!beginPower);
  reset();response={0xc0};command("ota.check",params.as<JsonObjectConst>(),"accepted");runTask();assert(!g3Online.available&&!strcmp(g3Online.state,"error"));
  for(int fault=0;fault<7;fault++){
   reset();image();
