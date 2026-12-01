@@ -55,7 +55,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: doa2011/g3-ota
-          ref: 7e0dcebb6d2d4e6676099ab28629744d4176bd83
+          ref: db291f4557f2461e412bd1eab7c138cb840ce207
           path: g3-ota-signer
           persist-credentials: false
       - uses: actions/setup-python@v5
