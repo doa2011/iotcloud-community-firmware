@@ -4,6 +4,8 @@
 #include <cstring>
 
 int main() {
+  const char poolFixture[] = R"json({"wifi":{},"mqtt":{},"auth":{}})json";
+  assert(backupJsonPoolCapacity(poolFixture, sizeof(poolFixture) - 1, 4096) > 0);
   DynamicJsonDocument current(2048);
   assert(!deserializeJson(current, R"json({
     "device":{"name":"Kitchen","language":"zh-CN"},
