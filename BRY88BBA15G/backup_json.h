@@ -7,7 +7,7 @@
 // the pool. Each collection needs at most one slot per comma plus one;
 // count opening collections too (empty collections merely overestimate).
 // Ignore quoted punctuation, including escaped quotes and backslashes.
-static size_t backupJsonPoolCapacity(const char *data, size_t bytes, size_t limit) {
+inline size_t backupJsonPoolCapacity(const char *data, size_t bytes, size_t limit) {
   if (!data || !bytes || limit < 256) return 0;
   size_t slots = 0;
   const size_t maxSlots = (limit - 256) / JSON_ARRAY_SIZE(1);
@@ -32,7 +32,7 @@ static size_t backupJsonPoolCapacity(const char *data, size_t bytes, size_t limi
 // Serialize only the small owned subtree, then parse through the const
 // overload to ensure that all keys/strings are owned by the destination.
 template<typename Source>
-static bool backupJsonCopyOwned(JsonDocument &target, const Source &source) {
+inline bool backupJsonCopyOwned(JsonDocument &target, const Source &source) {
   const size_t bytes = measureMsgPack(source);
   if (!bytes || !target.capacity()) return false;
   std::unique_ptr<char[]> wire(new (std::nothrow) char[bytes]);
@@ -44,13 +44,13 @@ static bool backupJsonCopyOwned(JsonDocument &target, const Source &source) {
 /* Basic G3 backups intentionally carry only Wi-Fi, MQTT and web auth.
  * Merge those three owned sections into the current configuration so every
  * unrelated setting (including G3 screen policy/layout) remains untouched. */
-static bool backupJsonBasicConfigShape(JsonObjectConst source) {
+inline bool backupJsonBasicConfigShape(JsonObjectConst source) {
   return !source.isNull() && source.size() == 3 &&
       source["wifi"].is<JsonObjectConst>() &&
       source["mqtt"].is<JsonObjectConst>() &&
       source["auth"].is<JsonObjectConst>();
 }
-static bool backupJsonBasicConfigMerge(DynamicJsonDocument &target,
+inline bool backupJsonBasicConfigMerge(DynamicJsonDocument &target,
                                        JsonObjectConst current,
                                        JsonObjectConst source) {
   if (current.isNull() || !backupJsonBasicConfigShape(source) ||
