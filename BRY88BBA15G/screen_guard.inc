@@ -137,6 +137,28 @@ static const char *screenInstallPoll(uint32_t now) {
   }
   return nullptr;
 }
+/* The MCU's legacy factory owner only asks mac? once, and suppresses
+ * both snapshots and capability offers until have_mac && configured.
+ * That request may be lost while the preceding OTA still owns UART.
+ * Replay only the real local adapter identity on normal Guard recovery,
+ * followed by the existing extension reset; never touch NOR or reset MCU. */
+static bool screenBusinessLinkRecover() {
+  const char *id=deviceId.c_str();
+  char mac[13];
+  if(deviceId.length()!=12)return false;
+  bool nonzero=false;
+  for(unsigned i=0;i<12;i++){
+    char c=id[i];
+    if(c>='a'&&c<='f')c-=('a'-'A');
+    if(!((c>='0'&&c<='9')||(c>='A'&&c<='F')))return false;
+    mac[i]=c;nonzero|=c!='0';
+  }
+  if(!nonzero)return false;
+  mac[12]=0;
+  char wire[64];
+  int n=snprintf(wire,sizeof(wire),"\r\n+mac:%s\r\n+screen_link_reset:1\r\n",mac);
+  return n>0&&size_t(n)<sizeof(wire)&&screenSend(String(wire));
+}
 static bool screenGuardAnnounce(const String &arg) {
   unsigned version, session, sequence, mode, remaining, control, reset, clock, status;
   char extra;
@@ -172,7 +194,7 @@ static bool screenGuardAnnounce(const String &arg) {
       screenGuard.linkResetAt = millis();
     } else if (!screenGuard.linkReset ||
                uint32_t(millis() - screenGuard.linkResetAt) >= 5000) {
-      if (screenSend("\r\n+screen_link_reset:1\r\n")) {
+      if (screenBusinessLinkRecover()) {
         screenGuard.linkReset = true;
         screenGuard.linkResetAt = millis();
         screenOtaTraceMark("business_link_reset");
