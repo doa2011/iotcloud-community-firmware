@@ -40,3 +40,26 @@ static bool backupJsonCopyOwned(JsonDocument &target, const Source &source) {
   return !deserializeMsgPack(target, static_cast<const char *>(wire.get()), bytes)
       && !target.overflowed();
 }
+
+/* Basic G3 backups intentionally carry only Wi-Fi, MQTT and web auth.
+ * Merge those three owned sections into the current configuration so every
+ * unrelated setting (including G3 screen policy/layout) remains untouched. */
+static bool backupJsonBasicConfigShape(JsonObjectConst source) {
+  return !source.isNull() && source.size() == 3 &&
+      source["wifi"].is<JsonObjectConst>() &&
+      source["mqtt"].is<JsonObjectConst>() &&
+      source["auth"].is<JsonObjectConst>();
+}
+static bool backupJsonBasicConfigMerge(JsonDocument &target,
+                                       JsonObjectConst current,
+                                       JsonObjectConst source) {
+  if (current.isNull() || !backupJsonBasicConfigShape(source) ||
+      !target.set(current) || target.overflowed())
+    return false;
+  for (const char *key : {"wifi", "mqtt", "auth"}) {
+    JsonVariant destination = target[key];
+    if (!destination.set(source[key]))
+      return false;
+  }
+  return !target.overflowed();
+}
