@@ -53,13 +53,17 @@ export default {
         const key = path.slice(1);
         const notesIndex = key === 'releases/notes/index.json';
         const notesManifest = /^releases\/notes\/manifest\.[a-f0-9]{64}\.json$/.test(key);
-        if (key !== 'releases/index.json' && key !== 'releases/candidates.json' && !notesIndex && !notesManifest && !/^releases\/v\d+\.\d+\.\d+(?:-rc(?:\.\d+)?)?\/[A-Za-z0-9_.-]+$/.test(key))
+        const g3Manifest = /^g3\/(stable|beta|dev)\/manifest\.json$/.test(key);
+        const g3Asset = /^g3\/(stable|beta|dev)\/build-\d+\/[A-Za-z0-9_.-]+$/.test(key);
+        if (key !== 'releases/index.json' && key !== 'releases/candidates.json' &&
+            !notesIndex && !notesManifest && !g3Manifest && !g3Asset &&
+            !/^releases\/v\d+\.\d+\.\d+(?:-rc(?:\.\d+)?)?\/[A-Za-z0-9_.-]+$/.test(key))
           return new Response('Not found', {status:404,headers});
         const object = await env.RELEASES.get(key);
         if (!object) return new Response('Not found', {status:404,headers});
         object.writeHttpMetadata(new Headers());
         type = key.endsWith('.msgpack') ? 'application/msgpack' : key.endsWith('.json') ? type : key.endsWith('.md') ? 'text/plain; charset=utf-8' : key.endsWith('.html') ? 'text/html; charset=utf-8' : 'application/octet-stream';
-        ttl = key === 'releases/index.json' || key === 'releases/candidates.json' || notesIndex ? 60 : 31536000;
+        ttl = key === 'releases/index.json' || key === 'releases/candidates.json' || notesIndex || g3Manifest ? 60 : 31536000;
         headers['Content-Length'] = String(object.size);
         headers.ETag = object.httpEtag;
         headers['Content-Type'] = type;
