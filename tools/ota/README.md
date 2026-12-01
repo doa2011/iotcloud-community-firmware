@@ -25,10 +25,10 @@ stack/heap and power interruption tests remain separate acceptance activities.
 
 The dedicated G3 development catalog is served by the existing Cloudflare OTA Worker and R2 bucket:
 
-- Catalog: \`https://phicomm.fjrcn.com/g3/dev/manifest.json\`
-- Source/base URL for the G3 custom OTA page: \`https://phicomm.fjrcn.com\`
-- Channel: \`dev\`
+- Catalog: `https://phicomm.fjrcn.com/g3/dev/manifest.json`
+- Source/base URL for the G3 custom OTA page: `https://phicomm.fjrcn.com`
+- Channel: `dev`
 
-The MCU sync workflow polls the public screen-MCU GitHub Releases every 15 minutes. It accepts only a release whose \`manifest.json\` identifies \`BRY88BBA15G-screen\`, marks the image \`installable: true\`, and matches the exact 421,888-byte BIN size and SHA-256. It uploads an immutable \`build-N\` directory first and publishes the short-lived manifest pointer last. The worker serves only the allowlisted \`g3/{stable,beta,dev}\` catalog paths.
+The MCU sync workflow polls the public screen-MCU GitHub Releases every 15 minutes. It accepts only a release whose `manifest.json` identifies `BRY88BBA15G-screen`, marks the image `installable: true`, and matches the exact 421,888-byte BIN size and SHA-256. It uploads an immutable `build-N` directory first and publishes the short-lived manifest pointer last. The worker serves only the allowlisted `g3/{stable,beta,dev}` catalog paths.
 
-Screen-MCU fixes are published as immutable GitHub Releases after the screen contract CI succeeds on \`fix/**\`, \`hotfix/**\`, or \`release/screen-*\` branches. The scheduled sync then makes the newest eligible image available in the G3 \`dev\` channel. This is a development catalog, separate from the signed production \`stable.json\` channel; it does not replace the ESP32 firmware release or claim hardware acceptance. The G3 custom OTA source can be configured once to the base URL above and channel \`dev\`.
+Screen-MCU fixes are published as immutable GitHub Releases after the screen contract CI succeeds on `fix/**`, `hotfix/**`, or `release/screen-*` branches. The scheduled sync then makes the newest eligible image available in the G3 `dev` channel. This is a development catalog, separate from the signed production `stable.json` channel; it does not replace the ESP32 firmware release or claim hardware acceptance. The G3 custom OTA source can be configured once to the base URL above and channel `dev`.
