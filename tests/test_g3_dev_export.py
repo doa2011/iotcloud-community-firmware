@@ -1,3 +1,5 @@
+"""Regression tests for G3 export impact provenance."""
+
 import sys
 import unittest
 from pathlib import Path
