@@ -25,12 +25,12 @@ int main() {
   DynamicJsonDocument merged(2048);
   assert(backupJsonBasicConfigMerge(merged, current.as<JsonObjectConst>(),
                                     source.as<JsonObjectConst>()));
-  assert(strcmp(merged["wifi"]["ssid"], "restored-network") == 0);
-  assert(strcmp(merged["wifi"]["password"], "restored-wifi") == 0);
-  assert(strcmp(merged["mqtt"]["host"], "restored-broker") == 0);
+  assert(strcmp(merged["wifi"]["ssid"].as<const char*>(), "restored-network") == 0);
+  assert(strcmp(merged["wifi"]["password"].as<const char*>(), "restored-wifi") == 0);
+  assert(strcmp(merged["mqtt"]["host"].as<const char*>(), "restored-broker") == 0);
   assert(merged["mqtt"]["port"] == 8883);
-  assert(strcmp(merged["auth"]["password"], "restored-web-pass") == 0);
-  assert(strcmp(merged["device"]["name"], "Kitchen") == 0);
+  assert(strcmp(merged["auth"]["password"].as<const char*>(), "restored-web-pass") == 0);
+  assert(strcmp(merged["device"]["name"].as<const char*>(), "Kitchen") == 0);
   assert(merged["screen"]["brightness"] == 32);
   assert(merged["screen"]["page"] == 4);
   assert(merged["indicator"] == true);
