@@ -64,7 +64,7 @@ jobs:
       - name: Check branch workflow
         run: python3 tools/check_branch_policy.py
       - name: Test G3 export impact metadata
-        run: python3 -m unittest tests.test_g3_dev_export
+        run: python3 tests/test_g3_dev_export.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
