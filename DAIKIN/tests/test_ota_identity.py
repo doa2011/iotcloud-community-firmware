@@ -33,7 +33,8 @@ class OtaIdentity(unittest.TestCase):
         raw = public.x.to_bytes(32, 'big') + public.y.to_bytes(32, 'big')
         (d / 'keyring.h').write_text(
             '#include <stdint.h>\n#define OTA_KEY_COUNT 1\n'
-            'static const struct {uint32_t id; uint8_t public_key[64];} ota_keys[]={{1,{'
+            'typedef struct {uint32_t id; uint16_t model; uint8_t public_key[64];} ota_trusted_key;\n'
+            'static const ota_trusted_key ota_keys[]={{1,0,{'
             + ','.join(map(str, raw)) + '}}};\n')
         (d / 'signed_ota.c').write_text((ROOT / 'common/ota/signed_ota.c').read_text())
         (d / 'sha.h').write_text('''#include <openssl/sha.h>
