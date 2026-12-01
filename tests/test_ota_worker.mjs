@@ -91,3 +91,26 @@ test('S30 native RBL metadata follows its channel and rejects signed-image varia
  for(const route of ['/ota/v1/s30/full/latest.msgpack','/ota/s30/latest.json','/ota/candidate/s30/hub/latest.msgpack'])
   assert.equal((await worker.fetch(new Request('http://ota'+route),storage)).status,404);
 });
+
+test('G3 custom OTA catalog exposes only allowlisted manifests and immutable build assets',async()=>{
+ const manifest=Buffer.from(JSON.stringify({schema:1,model:'BRY88BBA15G',channel:'dev',build:123,components:{mcu:{version:'0.0.0-abcdef',size:4,sha256:'a'.repeat(64),url:'build-123/screen_firmware.bin'}}}));
+ const image=Buffer.from([1,2,3,4]);
+ const storage={RELEASES:{async get(key){
+  if(key==='g3/dev/manifest.json')return {size:manifest.length,body:manifest,httpEtag:'"g3-manifest"',writeHttpMetadata(){}};
+  if(key==='g3/dev/build-123/screen_firmware.bin')return {size:image.length,body:image,httpEtag:'"g3-image"',writeHttpMetadata(){}};
+  return null;
+ }}};
+ for(const method of ['GET','HEAD']){
+  const m=await worker.fetch(new Request('https://ota/g3/dev/manifest.json',{method}),storage);
+  assert.equal(m.status,200);assert.equal(m.headers.get('Content-Type'),'application/json; charset=utf-8');
+  assert.equal(m.headers.get('Content-Length'),String(manifest.length));assert.match(m.headers.get('Cache-Control'),/max-age=60/);
+  assert.equal(m.headers.get('Access-Control-Allow-Origin'),'*');
+  assert.deepEqual(Buffer.from(await m.arrayBuffer()),method==='HEAD'?Buffer.alloc(0):manifest);
+  const a=await worker.fetch(new Request('https://ota/g3/dev/build-123/screen_firmware.bin',{method}),storage);
+  assert.equal(a.status,200);assert.equal(a.headers.get('Content-Type'),'application/octet-stream');
+  assert.equal(a.headers.get('Content-Length'),'4');assert.match(a.headers.get('Cache-Control'),/max-age=31536000/);
+  assert.deepEqual(Buffer.from(await a.arrayBuffer()),method==='HEAD'?Buffer.alloc(0):image);
+ }
+ for(const path of ['/g3/private/manifest.json','/g3/dev/manifest.json/extra','/g3/dev/build-123/screen_firmware.bin/extra','/g3/dev/build-x/screen.bin','/g3/dev/build-123/unknown'])
+  assert.equal((await worker.fetch(new Request('https://ota'+path),storage)).status,404);
+});
