@@ -1,6 +1,7 @@
 /* Bounded network OTA. Metadata uses openiot MessagePack; the signed image is
  * checked by the same verifier and fixed hardware descriptor as local upload. */
 #include "../common/ota/release_manifest.h"
+#include "weather_ca.h"
 struct G3OnlineState {
   char state[24], error[48], source[8], version[32], url[256];
   uint32_t size; bool available, busy, install, success;
@@ -17,8 +18,14 @@ struct G3Http {
 static G3Http *g3HttpOpen(const char *url,int64_t *size){
   auto client=new(std::nothrow) G3Http;if(!client)return nullptr;
   client->http.setConnectTimeout(10000);client->http.setTimeout(15000);client->http.setReuse(false);
-  client->tls.setInsecure();
-  bool secure=!strncmp(url,"https://",8);
+  const bool secure=!strncmp(url,"https://",8);
+  if(secure){
+    // Match the upstream G3 relay trust model: validate HTTPS against the
+    // generated Mozilla CA bundle instead of accepting arbitrary certificates.
+    client->tls.setCACert(nullptr);
+    client->tls.setCACertBundle(weatherCaBundle);
+    client->tls.setHandshakeTimeout(5);
+  }
   bool ok=secure?client->http.begin(client->tls,url):client->http.begin(client->plain,url);
   if(ok)ok=client->http.GET()==200;
   *size=client->http.getSize();
