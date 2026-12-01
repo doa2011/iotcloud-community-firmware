@@ -378,6 +378,9 @@ void loop(){
     // The owner has finished using the upload, including authorization,
     // allocation and OTA rejection paths. Never retain a failed backup body.
     if(webOperation==1||webOperation==2)webBody=String();
+#ifdef IOTCLOUD_BRY88_SCREEN
+    if(webOperation==1||webOperation==2)webBackupBasic=false;
+#endif
     portENTER_CRITICAL(&webMux);webPending=false;
 #ifdef IOTCLOUD_HUB
     webDone=!hubHttpDeferred;
