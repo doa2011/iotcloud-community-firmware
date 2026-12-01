@@ -20,6 +20,8 @@ import uuid
 import zlib
 from pathlib import Path
 
+DEFAULT_CHUNK_SIZE = 512
+
 def b64(p):
     return base64.b64encode(p).decode()
 
@@ -140,7 +142,7 @@ def same_transfer(state,crc,total,session=None):
         raise RuntimeError("Invalid acknowledged offset")
     return state["received"]
 
-def upload(device,data,state,replace=False,resume=False,chunk_size=256,timeout=45,prepare_timeout=620,poll=.12,interval=.03):
+def upload(device,data,state,replace=False,resume=False,chunk_size=DEFAULT_CHUNK_SIZE,timeout=45,prepare_timeout=620,poll=.12,interval=.03):
     crc=zlib.crc32(data);total=len(data)
     if resume:
         if not state.get("active") or state.get("resource_state") not in (6,7):
@@ -201,18 +203,19 @@ def sense_home_compatible(data):
     if data[16]!=1:
         return False
     expected={(1,0,0,0,0,4,2,0), (5,6,0,0,2,4,1,0),
-              (2,1,2,0,3,4,1,0), (4,1,0,0,4,4,1,0),
-              (3,1,3,0,5,4,1,0)}
+              (2,1,0,0,3,4,1,0), (4,1,0,0,4,4,1,0),
+              (3,1,0,0,5,4,1,0)}
     actual=[]
     for i in range(data[9]):
         at=304+i*288
         ident,page,kind,binding,x,y,w,h,source=struct.unpack_from("<H8B",data,at)
         if page!=0:
             continue
-        if data[at+83] or (kind==1 and data[at+82]):
+        if data[at+83] or (kind==1 and (data[at+82] or binding>4)):
             return False
-        # The MCU ignores clock/weather binding.
-        actual.append((ident,kind,binding if kind==1 else 0,x,y,w,h,source))
+        # Keep the MCU's fixed geometry while accepting supported local sensor
+        # bindings (temperature through TVOC), matching sense_default_home().
+        actual.append((ident,kind,0,x,y,w,h,source))
     return len(actual)==5 and set(actual)==expected
 
 def read_layout(device):
@@ -243,7 +246,7 @@ def preflight(device):
         result["sense_home_compatible"]=sense_home_compatible(read_layout(device))
     return result
 
-def main():
+def build_parser():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--url")
     ap.add_argument("--pack",type=Path)
@@ -254,13 +257,18 @@ def main():
     mode.add_argument("--status",action="store_true",help="Read current resource status, no NOR writes")
     mode.add_argument("--resume",action="store_true",help="Resume an active matching file from the MCU-acknowledged offset")
     mode.add_argument("--cancel",action="store_true",help="Explicitly cancel an earlier transfer; does not restore old pack")
-    ap.add_argument("--chunk-size",type=int,choices=(128,256,512),default=256)
+    ap.add_argument("--chunk-size",type=int,choices=(128,256,512),default=DEFAULT_CHUNK_SIZE)
     ap.add_argument("--http-timeout",type=float,default=12)
     ap.add_argument("--receipt-timeout",type=float,default=45)
     ap.add_argument("--prepare-timeout",type=float,default=620)
     ap.add_argument("--interval-ms",type=int,default=30)
     ap.add_argument("--log",type=Path,default=Path("sense-upload.jsonl"))
     mode.add_argument("--validate-only",action="store_true",help="Validate a local pack without contacting the device")
+    return ap
+
+
+def main():
+    ap=build_parser()
     args=ap.parse_args()
     if not 1<=args.http_timeout<=60 or not 20<=args.receipt_timeout<=180 or not 30<=args.prepare_timeout<=1200 or not 0<=args.interval_ms<=500:
         ap.error("invalid timeout/interval")
