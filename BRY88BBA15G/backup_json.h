@@ -50,7 +50,7 @@ static bool backupJsonBasicConfigShape(JsonObjectConst source) {
       source["mqtt"].is<JsonObjectConst>() &&
       source["auth"].is<JsonObjectConst>();
 }
-static bool backupJsonBasicConfigMerge(JsonDocument &target,
+static bool backupJsonBasicConfigMerge(DynamicJsonDocument &target,
                                        JsonObjectConst current,
                                        JsonObjectConst source) {
   if (current.isNull() || !backupJsonBasicConfigShape(source) ||
