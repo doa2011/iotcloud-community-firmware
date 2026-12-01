@@ -63,6 +63,8 @@ jobs:
           fetch-depth: 0
       - name: Check branch workflow
         run: python3 tools/check_branch_policy.py
+      - name: Test G3 export impact metadata
+        run: python3 -m unittest tests.test_g3_dev_export
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -435,8 +437,6 @@ jobs:
       - name: Identify screen source for G3 integration tests
         if: matrix.variant == 'g3'
         id: screen-source
-        env:
-          SCREEN_MCU_REF: b09be920b87839584ab5cef6353bd92c8c078ec3
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os
