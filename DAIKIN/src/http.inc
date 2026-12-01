@@ -185,8 +185,9 @@ static String backupExecute(){
       selected["wifi"].set(config["wifi"]);
       selected["mqtt"].set(config["mqtt"]);
       selected["auth"].set(config["auth"]);
-      if(!backupJsonBasicConfigShape(selected.as<JsonObjectConst>())||
-         !validConfig(selected.as<JsonObjectConst>())||out.overflowed())
+      JsonObjectConst selectedConst=selected;
+      if(!backupJsonBasicConfigShape(selectedConst)||
+         !validConfig(selectedConst)||out.overflowed())
         return "{\"code\":\"busy\",\"message\":\"basic backup config capture failed\"}";
       const size_t length=measureJson(out);String text;
       if(length>65536||!text.reserve(length))return "{\"code\":\"busy\",\"message\":\"basic backup output allocation failed\"}";
