@@ -393,3 +393,16 @@ int main(void){
                             '-I',str(Path(os.environ.get('PHICOMM_TEST_JSON_DIR', ROOT/'build/m1-sdk/mico-os/libraries/utilities/json_c'))),
                             str(source_file),'-o',str(binary)],check=True)
             subprocess.run([str(binary)],check=True)
+
+    def test_g3_basic_scope_restores_only_network_and_auth_sections(self):
+        source = (ROOT / "DAIKIN/src/http.inc").read_text()
+        self.assertIn('out["scope"]="basic"', source)
+        self.assertIn('out["schema"]=3', source)
+        self.assertIn('webBackupBasic=!restore&&basic', source)
+        self.assertIn('backup["schema"]==3', source)
+        self.assertIn('backupJsonBasicConfigMerge(candidate,config.as<JsonObjectConst>(),restored)', source)
+        self.assertIn('screenConfigBackupVerify(backup.as<JsonObjectConst>())', source)
+        self.assertIn('screenConfigBackupRestore(backup,webBody)', source)
+        for section in ('wifi', 'mqtt', 'auth'):
+            self.assertIn(f'selected["{section}"].set(config["{section}"])', source)
+        self.assertIn('if(basicEnvelope)', source)
