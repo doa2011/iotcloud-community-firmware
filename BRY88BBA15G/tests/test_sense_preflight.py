@@ -1,4 +1,5 @@
 import importlib.util
+import inspect
 from pathlib import Path
 import struct
 import unittest
@@ -59,6 +60,13 @@ class SenseCheck(unittest.TestCase):
         data=layout()
         data[304+83]=1
         self.assertFalse(sense.sense_home_compatible(data))
+    def test_home_accepts_supported_local_sensor_rebindings(self):
+        data=layout()
+        data[304+288*2+4]=1  # temperature -> humidity
+        data[304+288*3+4]=4  # temperature -> TVOC
+        self.assertTrue(sense.sense_home_compatible(data))
+        data[304+288*2+4]=5  # formaldehyde is not a supported Sense slot
+        self.assertFalse(sense.sense_home_compatible(data))
     def test_bad_revision(self):
         data=layout()
         data[4]=8
@@ -66,6 +74,12 @@ class SenseCheck(unittest.TestCase):
             sense.read_layout(Device(data))
 
 class UploadTests(unittest.TestCase):
+    def test_default_chunk_size_is_512(self):
+        self.assertEqual(sense.DEFAULT_CHUNK_SIZE,512)
+        args=sense.build_parser().parse_args(["--validate-only","--pack","unused.pack"])
+        self.assertEqual(args.chunk_size,512)
+        self.assertEqual(inspect.signature(sense.upload).parameters["chunk_size"].default,512)
+
     class Mock:
         def __init__(self,data):
             self.data=data;self.crc=zlib.crc32(data);self.offset=16;self.request=0
