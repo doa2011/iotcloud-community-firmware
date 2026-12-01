@@ -56,7 +56,8 @@ static bool backupJsonBasicConfigMerge(DynamicJsonDocument &target,
   if (current.isNull() || !backupJsonBasicConfigShape(source) ||
       !target.set(current) || target.overflowed())
     return false;
-  for (const char *key : {"wifi", "mqtt", "auth"}) {
+  static const char *const keys[] = {"wifi", "mqtt", "auth"};
+  for (const char *key : keys) {
     JsonVariant destination = target[key];
     if (!destination.set(source[key]))
       return false;
