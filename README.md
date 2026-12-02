@@ -6,6 +6,42 @@
 
 **[设备与功能](https://phicomm-io.github.io/#devices) · [安装升级与现有下载](https://phicomm-io.github.io/#install) · [常见问题](https://phicomm-io.github.io/#faq) · [参与开发](https://phicomm-io.github.io/#develop)**
 
+## 本分支增强：大金 G3（BRY88BBA15G）
+
+本仓库基于 [phicomm-io/iotcloud-community-firmware](https://github.com/phicomm-io/iotcloud-community-firmware)，保留原项目的设备兼容、协议与许可。本分支的专项增强面向 G3 的 ESP32 + SWM34S 屏幕 MCU，并配合独立 WebUI、Home Assistant 集成和调试工具使用。下表按本分支开发时的上游基线（`5e8b409`）概括主要新增与优化，不代表上游最新版本一定缺少相同能力。
+
+| 方向 | 相对上游基线的主要改动 |
+| --- | --- |
+| 全屏电子相册 | 独立相册显示模式，使用原生 JPEG 媒体路径而非通知卡片；连续显示，下一张未准备好时保留上一张。支持 HA 启停、会话/帧校验及 UART 传输协商。 |
+| 相册电源策略 | 高/低优先级、独立亮度、外部电源与电池超时、单击/双击/手动换页退出策略；默认高优先级、30% 亮度、外部电源常亮、电池 5 分钟、双击或手动换页退出。退出后上报状态，供 HA 停止传输。 |
+| HTC Sense 首页 | 配合 MCU 提供独立翻页时分秒、顶部日期、全屏天气动画及底部三项本地传感器；固定首页布局，只允许调整三项传感器绑定。 |
+| Sense HD 资源 | 支持 HD 资源包校验、显式替换和按有效会话、文件大小、CRC 及 MCU 确认偏移续传；WebUI 与 CLI 默认 512 字节分片，禁止盲重发、自动擦除或跨会话续传。 |
+| 配置与维护 | 扩展完整配置备份/恢复（布局、屏幕策略、外观设置、休眠、相册等），减少恢复时临时内存占用，细分校验错误；不包含独立字体、壁纸像素或 Sense 资源银行。新增屏幕重启入口和相关诊断。 |
+| 升级接口 | 保留官方 OTA 检查、安装、状态接口；支持签名 ESP32、本地明确授权的未签名 ESP32 应用镜像和 MCU 本地升级。强化镜像目标、摘要、UART/电源租约与媒体互斥检查、MCU 启动会话及镜像摘要验证。 |
+| 自建升级源 | G3 Dev 目录、配套组件锁定、签名校验及 GitHub Pages 发布；前端支持自建源签名 ESP32 和匹配 MCU 的直接安装。签名与实际在线目录发布状态以 manifest 为准。 |
+
+### 配套版本与实机验收
+
+2026-12-02 用户确认以下联合固件版本实机验收通过。以精确提交和对应 CI 为准，不以分支名或短版本作为下载完整性校验。
+
+| 组件 | 验收基线 | 构建 |
+| --- | --- | --- |
+| ESP32 | [99391ab](https://github.com/doa2011/iotcloud-community-firmware/commit/99391ab70829b100f9ccd5dbf508b92608bd6a2f) | [CI / 固件](https://github.com/doa2011/iotcloud-community-firmware/actions/runs/46723167346) |
+| 屏幕 MCU | [fe513a5](https://github.com/doa2011/iotcloud-bry88bba15g-screenmcu/commit/fe513a5c765b515e05b8dfb576c9b4651281f22e) | [CI / 固件](https://github.com/doa2011/iotcloud-bry88bba15g-screenmcu/actions/runs/46654995050) |
+| WebUI | [f6a1762](https://github.com/doa2011/iotcloud-community-frontend/commit/f6a1762058d17730d9f4023b1e33d8223f9616f5) | [CI](https://github.com/doa2011/iotcloud-community-frontend/actions/runs/46693528990) |
+
+ESP32 主线合并见 [PR #31](https://github.com/doa2011/iotcloud-community-firmware/pull/31)。合并与发布后的状态以对应 PR、Actions 和目录为准；上述验收不等同于所有 OTA 路径均已通过实机验证。正式构建必须保持 `frontend.lock.json` 与 `screen-source.lock.json` 精确配对。
+
+**升级说明：** 网页/Debug App 本地更新使用匹配的 OTA 应用镜像；默认使用签名固件，未签名 RAW 必须显式授权；`.all.bin` 仅用于有线全量刷写。保持稳定外部电源，升级前退出相册、摄像头及资源传输。官方在线 OTA 的 TLS/错误反馈、MCU 热升级卡在原厂升级画面及异常后的通信恢复仍需专项验证，不宣称已经彻底修复。未验收的后续 OTA 实验不得自动合入主线或提升 stable/beta。
+
+### G3 配套项目
+
+- [屏幕 MCU 固件](https://github.com/doa2011/iotcloud-bry88bba15g-screenmcu) · [WebUI](https://github.com/doa2011/iotcloud-community-frontend)
+- [Home Assistant 集成](https://github.com/doa2011/daikin-g3-ha)：相册、摄像头及设备控制。
+- [Android 迁移与 Debug App](https://github.com/doa2011/daikin-g3-android/tree/feature/g3-debug-standalone)：局域网 MessagePack 调试、诊断、ESP32/MCU 本地升级。
+- [自建 OTA 仓库](https://github.com/doa2011/g3-ota) · [Dev 在线 manifest](https://doa2011.github.io/g3-ota/g3/dev/manifest.json)（实际发布版本以目录为准）。
+- [Sense 资源本地转换](https://doa2011.github.io/g3-ota/sense-builder/) · [上传工具说明](https://github.com/doa2011/iotcloud-community-firmware/blob/99391ab70829b100f9ccd5dbf508b92608bd6a2f/BRY88BBA15G/docs/sense-upload.md)。HTC 第三方原始资源及转换后的专有资源包不随本仓库公开分发。
+
 ## 设备与功能
 
 | 设备 | 日常功能 | 安装与使用 |
