@@ -1,0 +1,109 @@
+name: Manual verified G3 export
+run-name: Manual G3 export ${{ inputs.request_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: Unique orchestration request
+        required: true
+        type: string
+      source_branch:
+        description: Branch of the exact successful source build
+        required: true
+        type: string
+      source_commit:
+        description: Exact source commit already merged into main
+        required: true
+        type: string
+      source_run_id:
+        description: Successful source Actions run ID
+        required: true
+        type: string
+      mcu_commit:
+        description: Exact locked MCU commit
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: g3-dev-export
+  cancel-in-progress: false
+jobs:
+  export:
+    if: github.ref == 'refs/heads/main' && github.repository == 'doa2011/iotcloud-community-firmware'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact source is already merged into main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          MCU_COMMIT: ${{ inputs.mcu_commit }}
+        run: |
+          python3 - <<'PY'
+          import base64,json,os,re,subprocess
+          repo=os.environ["GITHUB_REPOSITORY"]
+          sha=os.environ["SOURCE_COMMIT"]
+          run_id=os.environ["SOURCE_RUN_ID"]
+          assert re.fullmatch(r"[0-9a-f]{40}",sha)
+          assert run_id.isdecimal()
+          def api(path):
+              return json.loads(subprocess.check_output(["gh","api",f"repos/{repo}/{path}"]))
+          c=api(f"compare/{sha}...main")
+          assert c["status"] in ("ahead","identical") and c["behind_by"]==0,"source not merged into main"
+          r=api(f"actions/runs/{run_id}")
+          assert r["head_sha"]==sha and r["head_branch"]==os.environ["SOURCE_BRANCH"]
+          assert r["head_repository"]["full_name"]==repo and r["event"] in ("push","workflow_dispatch")
+          assert r["status"]=="completed" and r["conclusion"]=="success"
+          assert r["path"].split("@")[0]==".github/workflows/build.yml"
+          lock=json.loads(base64.b64decode(api(f"contents/screen-source.lock.json?ref={sha}")["content"]))
+          assert lock["repository"]=="doa2011/iotcloud-bry88bba15g-screenmcu" and lock["commit"]==os.environ["MCU_COMMIT"],"MCU lock mismatch"
+          PY
+      - name: Export immutable source artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPORT_KIND: esp32
+          EXPORT_BRANCH: ${{ inputs.source_branch }}
+          EXPORT_WORKFLOW: build.yml
+          EXPORT_ARTIFACT: daikin-g3-firmware
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: python3 tools/g3_dev_export.py
+  sign:
+    if: github.ref == 'refs/heads/main' && github.repository == 'doa2011/iotcloud-community-firmware'
+    needs: export
+    runs-on: ubuntu-latest
+    environment: g3-dev-signing
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: doa2011/g3-ota
+          ref: 72e58836f89fe9dd9e2cedbf6fe90adf16f05364
+          path: g3-ota-signer
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r g3-ota-signer/requirements-signing.txt
+      - name: Sign only the requested exact pair
+        env:
+          GH_TOKEN: ${{ github.token }}
+          G3_RELEASE_PRIVATE_KEY: ${{ secrets.G3_RELEASE_PRIVATE_KEY }}
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+          MCU_COMMIT: ${{ inputs.mcu_commit }}
+        run: |
+          set -euo pipefail
+          test -n "$G3_RELEASE_PRIVATE_KEY" || { echo "::error::Missing G3 signing environment secret"; exit 1; }
+          python g3-ota-signer/scripts/sign_dev_local.py --key-env G3_RELEASE_PRIVATE_KEY --branch "$SOURCE_BRANCH" --esp-commit "$SOURCE_COMMIT" --mcu-commit "$MCU_COMMIT"
