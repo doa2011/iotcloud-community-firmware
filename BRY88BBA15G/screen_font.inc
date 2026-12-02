@@ -5,7 +5,8 @@ static struct {
   bool pending=false,active=false,have=false;
   const char *state="idle";
 } screenFont;
-static bool screenFontBusy(){return screenFont.active||screenFont.pending;}
+static bool screenSenseBusy();
+static bool screenFontBusy(){return screenFont.active||screenFont.pending||screenSenseBusy();}
 static void screenFontReceive(const uint8_t *p,size_t n) {
   if(n!=20||p[1]!=1||p[2]>1||p[3]>FONT_PREPARING||scene_u32(p+4)!=screenFont.request||
      screenFont.session!=screenBridge.session)return;
@@ -53,7 +54,7 @@ static const char *screenFontCommand(const String &action,JsonObjectConst params
     screenFontGet(out);return "ok";
   }
   if(!(screenBridge.capabilities&SCREEN_CAP_FONT_BANK))return "unsupported";
-  if(screenFont.pending||screenImage.active||screenRecovering||screenUploadBusy||screenWallpaper.active||screenWallpaper.pending)return "busy";
+  if(screenSenseBusy()||screenFont.pending||screenImage.active||screenRecovering||screenUploadBusy||screenWallpaper.active||screenWallpaper.pending)return "busy";
   uint8_t bytes[512];size_t n=0;unsigned op;uint32_t offset=0;
   if(action=="screen.font.begin") {
     if(params.size()!=1||!screenUnbase64(params["header"],bytes,32,n)||n!=32||

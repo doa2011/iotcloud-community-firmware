@@ -1,6 +1,7 @@
 #pragma once
 #include <ArduinoJson.h>
 #include <cstring>
+#include "screen_album_policy_json.h"
 extern "C" {
 #include "protocol/services.h"
 }
@@ -18,8 +19,8 @@ static size_t screenConfigCapacity(const JsonDocument &weather,
                                    const JsonDocument &settings,
                                    const reminder_schedule &schedule,
                                    const reminder_notice *notices) {
-  size_t capacity = JSON_OBJECT_SIZE(11) + weather.memoryUsage() +
-                    settings.memoryUsage();
+  size_t capacity = JSON_OBJECT_SIZE(12) + JSON_OBJECT_SIZE(7) +
+                    weather.memoryUsage() + settings.memoryUsage();
   for (const auto &r : schedule.rules)
     if (r.id)
       capacity += JSON_ARRAY_SIZE(1) + JSON_OBJECT_SIZE(10) +
@@ -32,11 +33,13 @@ static size_t screenConfigCapacity(const JsonDocument &weather,
   }
   return capacity;
 }
-static bool screenConfigDocument(JsonDocument &doc, const char *layout,
+template<typename Object>
+static void screenConfigFields(Object &doc, const char *layout,
                                  const JsonDocument &weather,
                                  const JsonDocument &settings,
                                  const reminder_schedule &schedule,
                                  const reminder_notice *notices,
+                                 const ScreenAlbumPolicy &album,
                                  const char *policy = nullptr, const char *appearance = nullptr,
                                  bool startupAuto = true) {
   doc["schema"] = 2;
@@ -46,6 +49,7 @@ static bool screenConfigDocument(JsonDocument &doc, const char *layout,
   if (appearance) doc["appearance"] = appearance;
   doc["weather"] = weather;
   doc["settings"] = settings;
+  screenAlbumPolicyToJson(doc.createNestedObject("album"), album);
   doc["timezone"] = schedule.timezone;
   doc["wake"] = schedule.wake;
   JsonArray rules = doc.createNestedArray("rules"),
@@ -76,5 +80,17 @@ static bool screenConfigDocument(JsonDocument &doc, const char *layout,
       o["text"] = r.text;
     }
   }
+}
+static bool screenConfigDocument(JsonDocument &doc, const char *layout,
+                                 const JsonDocument &weather,
+                                 const JsonDocument &settings,
+                                 const reminder_schedule &schedule,
+                                 const reminder_notice *notices,
+                                 const ScreenAlbumPolicy &album,
+                                 const char *policy = nullptr, const char *appearance = nullptr,
+                                 bool startupAuto = true) {
+  screenConfigFields(doc, layout, weather, settings, schedule, notices,
+                     album, policy, appearance, startupAuto);
   return !doc.overflowed();
 }
+

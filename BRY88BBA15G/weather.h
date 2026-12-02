@@ -11,6 +11,6 @@ bool weatherStockFields(const screen_weather &, uint8_t code, uint32_t now,
                         JsonObject);
 bool weatherForecast(const char *provider, JsonVariantConst, screen_weather &,
                      int timezone);
-void weatherWire(const screen_weather &, uint8_t out[353]);
+void weatherWire(const screen_weather &, uint8_t out[353], bool include_icon = false);
 void textCopy(char *, size_t, const char *);
 } // namespace bry

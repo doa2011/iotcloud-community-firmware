@@ -371,10 +371,10 @@ static void floating(uint8_t *out, float n) {
   memcpy(&bits, &n, 4);
   scene_put32(out, bits);
 }
-void weatherWire(const screen_weather &w, uint8_t out[353]) {
+void weatherWire(const screen_weather &w, uint8_t out[353], bool include_icon) {
   memset(out, 0, 353);
   out[0] = SC_MSG_WEATHER;
-  out[1] = w.fields;
+  out[1] = (w.fields & 15) | (include_icon && w.icon <= 8 ? (w.icon << 4) : 0);
   scene_put32(out + 2, w.observed);
   scene_put32(out + 6, w.ttl / 1000);
   floating(out + 10, w.temperature);

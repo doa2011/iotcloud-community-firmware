@@ -75,7 +75,8 @@ static void screenUartDiagnostics(JsonObject out) {
   out["uart_rx_last_error_ms"] = screenRxLastError.load();
 }
 
-static esp_pm_lock_handle_t screenWakeLock, screenTxLock;
+static esp_pm_lock_handle_t screenWakeLock, screenTxLock, screenNoSleepLock;
+static bool screenNoSleepHeld=false;
 static bool screenWakeHeld=false, screenTxHeld=false;
 static uint32_t screenTxAt=0;
 // All UART writers run in the application owner, including binary MCU OTA.
@@ -86,6 +87,10 @@ static size_t screenUartWrite(const uint8_t *bytes,size_t n) {
   return written;
 }
 static void screenPowerPoll(uint32_t now,bool updating) {
+  if(updating!=screenNoSleepHeld){
+    ESP_ERROR_CHECK(updating?esp_pm_lock_acquire(screenNoSleepLock):esp_pm_lock_release(screenNoSleepLock));
+    screenNoSleepHeld=updating;
+  }
   bool awake=digitalRead(2)==HIGH||updating;
   if(awake!=screenWakeHeld){
     ESP_ERROR_CHECK(awake?esp_pm_lock_acquire(screenWakeLock):esp_pm_lock_release(screenWakeLock));
@@ -188,6 +193,7 @@ static void screenPowerStatus(JsonObject pm, bool detailed = false) {
   pm["automatic_light_sleep"] = power.light_sleep_enable;
   pm["mcu_wake_high"] = digitalRead(2)==HIGH;
   pm["mcu_wake_lock"] = screenWakeHeld;
+  pm["screen_no_light_sleep_lock"] = screenNoSleepHeld;
   pm["uart_tx_lock"] = screenTxHeld;
   pm["last_wakeup_cause"] = unsigned(esp_sleep_get_wakeup_cause());
   screenRelayPowerStatus(pm, detailed);
@@ -637,6 +643,7 @@ static void screenInit() {
   serial.parity=UART_PARITY_DISABLE;serial.stop_bits=UART_STOP_BITS_1;
   serial.flow_ctrl=UART_HW_FLOWCTRL_DISABLE;serial.source_clk=UART_SCLK_REF_TICK;
   ESP_ERROR_CHECK(uart_param_config(UART_NUM_1,&serial));
+  ESP_ERROR_CHECK(esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP,0,"screen_ota",&screenNoSleepLock));
   ESP_ERROR_CHECK(esp_pm_lock_create(ESP_PM_APB_FREQ_MAX,0,"sensor3",&screenWakeLock));
   ESP_ERROR_CHECK(esp_pm_lock_create(ESP_PM_APB_FREQ_MAX,0,"uart_resp",&screenTxLock));
   pinMode(2, INPUT_PULLDOWN); // Original MCU wake line; never drive it.

@@ -33,6 +33,7 @@ static __attribute__((noinline)) const char *screenLegacyServicesCommand(
     screenAppearanceGet(data,true);return "ok";
   }
   if(action=="screen.appearance.set")return screenAppearanceSet(params,data);
+  if(action.startsWith("screen.sense."))return screenSenseCommand(action,params,data);
   if(action.startsWith("screen.font."))return screenFontCommand(action,params,data);
   if(action.startsWith("screen.wallpaper."))return screenWallpaperCommand(action,params,data);
   if (action == "screen.module.get") {
@@ -72,6 +73,11 @@ static __attribute__((noinline)) const char *screenLegacyServicesCommand(
     if(!strcmp(result,"accepted"))screenStartupManual();
     return result;
   }
+  if(action=="screen.recovery.restart") {
+    const char *result=screenRecoveryRestart(params,data);
+    if(!strcmp(result,"accepted"))screenStartupManual();
+    return result;
+  }
   if (action == "screen.recovery.hold" || action == "screen.recovery.resume" ||
       action == "screen.recovery.enter") {
     if (params.size())
@@ -94,9 +100,12 @@ static __attribute__((noinline)) const char *screenLegacyServicesCommand(
     return screenGuardRequest(GUARD_READ_BOOT, at, n, data);
   }
   if (action == "screen.boot.result.get") {
-    if (params.size() != 1 || !params["request"].is<uint32_t>())
+    /* With no request argument, return the latest Guard result. This keeps
+     * the diagnostic endpoint useful after an automatic install/reboot. */
+    if (params.size() > 1 ||
+        (params.containsKey("request") && !params["request"].is<uint32_t>()))
       return "invalid_params";
-    if (!params["request"].as<uint32_t>() ||
+    if (params.containsKey("request") &&
         params["request"].as<uint32_t>() != screenGuard.request)
       return "not_found";
     screenGuardStatus(data, true, true);
@@ -119,6 +128,44 @@ static __attribute__((noinline)) const char *screenLegacyServicesCommand(
     data["offset"] = at;
     data["bytes"] = screenBase64(bytes, n);
     return "ok";
+  }
+  // Reset from the firmware's shared scene_defaults, never from browser data.
+  // The expected revision protects edits saved by another client.
+  if (action == "screen.layout.defaults.restore") {
+    if (params.size()!=1 || !params["revision"].is<uint32_t>() ||
+        params["revision"].as<uint32_t>()!=screenScene.revision ||
+        screenScene.revision==UINT32_MAX) return "invalid_params";
+    if (!(screenBridge.capabilities & SCREEN_CAP_SCENE_V3)) return "unsupported";
+    screenLayoutUpload.expire(millis());
+    if (screenLayoutUpload.active() || screenWeatherBusy || screenImage.active ||
+        screenRecovering || screenUploadBusy || screenFontBusy() ||
+        screenWallpaper.active || screenWallpaper.pending) return "busy";
+    std::unique_ptr<screen_scene> previous(new(std::nothrow) screen_scene(screenScene));
+    if (!previous) return "busy";
+    scene_defaults(&screenScene);
+    screenScene.revision=previous->revision+1;
+    if (!scene_validate(&screenScene)) {
+      screenScene=*previous;return "invalid_params";
+    }
+    for(unsigned i=0;i<screenScene.count;i++) {
+      const auto &item=screenScene.item[i];
+      if ((scene_requires_compact(&item) &&
+           !(screenBridge.capabilities & SCREEN_CAP_COMPACT_WIDGETS)) ||
+          (item.type==SC_IMAGE && !(screenBridge.capabilities & SCREEN_CAP_IMAGE))) {
+        screenScene=*previous;return "unsupported";
+      }
+    }
+    display_policy previousPolicy=screenDisplayPolicy;
+    screenPolicyRemap(*previous,screenScene);
+    if (!screenSave()) {
+      screenScene=*previous;screenDisplayPolicy=previousPolicy;
+      return "storage_error";
+    }
+    screenSyncStep=0;screenSyncDeadline=0;screenSyncRetryAt=0;
+    screenSyncError="";screenSceneAck=0;
+    invalidateBusinessStatusCache();
+    data["revision"]=screenScene.revision;
+    return "accepted";
   }
   if (action == "screen.layout.begin") {
     if (params.size() != 3 || !screenFields(params, "|revision||total||crc|") ||
@@ -538,6 +585,10 @@ static __attribute__((noinline)) const char *screenLegacyServicesCommand(
     screenWeatherRefresh = true;
     return "accepted";
   }
+  if (action == "screen.log.get") {
+    if (params.size()) return "invalid_params";
+    screenOtaTraceGet(data);return "ok";
+  }
   if (action == "screen.update.get") {
     if (params.size())
       return "invalid_params";
@@ -549,19 +600,30 @@ static __attribute__((noinline)) const char *screenLegacyServicesCommand(
       return "invalid_params";
     if (String(params["sha256"].as<const char *>()) != screenHex(screenImage.sha, 32))
       return "invalid_firmware";
-    if (!screenGuardAvailable() || !screenGuard.activation ||
+    if (!screenOtaStageSessionValid() || screenOtaErrorText()[0] ||
         strcmp(screenImage.state, "staged_verified"))
       return "not_ready";
     const char *result = screenGuardRequest(GUARD_INSTALL, 0, 0, data);
-    if (!strcmp(result, "accepted"))
+    if (!strcmp(result, "accepted")) {
+      screenImage.installSession = screenGuard.session;
+      screenImage.deadline = millis() + 240000;
       screenImage.state = "installing";
+      screenOtaTraceMark("install_request");
+      invalidateBusinessStatusCache();
+    }
     return result;
   }
   if (action == "screen.update.cancel") {
     if (params.size())
       return "invalid_params";
+    if (screenInstallPending()) return "busy"; // Never cancel after A1 may be committed.
+    if (screenOtaPrepare.phase) {
+      screenOtaPrepareFail("maintenance_cancelled");
+      return "ok";
+    }
     screenImage.active = false;
     screenImage.pending = false;
+    screenImage.live = false;
     screenImage.state = "cancelled";
     screenSend("+download_bin:ERROR<0070>\r\n");
     return "ok";
@@ -575,7 +637,7 @@ static const char *screenServicesCommand(const String &action,
                                         JsonObjectConst params,
                                         JsonObject data) {
   if (action.startsWith("screen.link.") || action.startsWith("screen.media.") ||
-      action.startsWith("screen.push.") || action.startsWith("screen.stream."))
+      action.startsWith("screen.push.") || action.startsWith("screen.stream.") || action.startsWith("screen.album."))
     return screenMediaCommand(action, params, data);
   return screenLegacyServicesCommand(action, params, data);
 }

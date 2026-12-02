@@ -19,11 +19,13 @@ static const char *screenStorageError = "not_initialized";
 static const char *screenConfigLoadError = "";
 static uint32_t screenFlashConfigured = 0, screenFlashPhysical = 0;
 #include "protocol/display_policy.h"
+#include "screen_album_policy.h"
 #include "protocol/appearance.h"
 #include "protocol/wallpaper.h"
 #include "protocol/display_diag.h"
 #include "protocol/page_control.h"
 #include "scene_wire_cache.h"
+#include "screen_settings_restore.h"
 static screen_appearance screenAppearance;
 static uint32_t screenAppearanceAck,screenAppearanceSession,screenAppearanceSentAt;
 static unsigned screenAppearanceAttempts;
@@ -37,11 +39,17 @@ static void screenFontReceive(const uint8_t *,size_t);
 static void screenFontPoll(uint32_t);
 static const char *screenFontCommand(const String &,JsonObjectConst,JsonObject);
 static bool screenFontBusy();
+static bool screenSenseBusy();
+static void screenSenseReceive(const uint8_t *,size_t);
+static void screenSensePoll(uint32_t);
+static const char *screenSenseCommand(const String &,JsonObjectConst,JsonObject);
 static void screenWallpaperReceive(const uint8_t *,size_t);
 static void screenWallpaperPoll(uint32_t);
 static void screenWallpaperGet(JsonObject);
 static const char *screenWallpaperCommand(const String &,JsonObjectConst,JsonObject);
 static display_policy screenDisplayPolicy;
+static ScreenAlbumPolicy screenAlbumPolicy = screenAlbumPolicyDefault();
+static uint32_t screenAlbumPolicyAppliedSession = 0, screenAlbumPolicyRetryAt = 0;
 static uint32_t screenPolicySession, screenPolicyAck, screenPolicySentAt;
 static const char *screenPolicyError = "";
 static void screenPolicyGet(JsonObject, bool detail = false);
@@ -57,6 +65,8 @@ static screen_weather screenWeather = {};
 static constexpr size_t screenWeatherConfigBytes = 1536;
 static DynamicJsonDocument screenWeatherConfig(screenWeatherConfigBytes), screenSavedSettings(1024);
 static uint32_t screenSettingsSession = 0;
+static ScreenSettingsRestoreState screenSettingsRestoreState;
+static String screenSettingsRestoreToken;
 static uint32_t screenSceneAck = 0, screenSceneSession = 0,
                 screenSyncOffset = 0, screenSyncDeadline = 0,
                 screenSyncRetryAt = 0;
@@ -70,9 +80,10 @@ static void screenPageReceive(const uint8_t *, size_t);
 static void screenPageStatus(JsonObject);
 static bool screenFields(JsonObjectConst, const char *);
 struct ScreenImage {
-  bool valid = false, active = false, pending = false, bootstrap = false;
+  bool valid = false, active = false, pending = false, bootstrap = false, live = false;
   uint32_t features = 0;
   uint32_t size = 0, offset = 0, chunk = 0, deadline = 0;
+  uint32_t installSession = 0; // session before activation
   uint8_t md5[16] = {}, sha[32] = {};
   const char *state = "empty";
 };
@@ -266,7 +277,8 @@ static bool screenSave() {
   }
   screenStorageError = "config_document_overflow";
   if (!screenConfigDocument(doc, layout.c_str(), screenWeatherConfig,
-                            screenSavedSettings, screenSchedule, screenNotices, policy.c_str(), appearance.c_str(), screenStartupAuto)) {
+                            screenSavedSettings, screenSchedule, screenNotices,
+                            screenAlbumPolicy, policy.c_str(), appearance.c_str(), screenStartupAuto)) {
     xSemaphoreGive(screenStoreMutex);
     return false;
   }
@@ -321,27 +333,100 @@ static const char *screenApplySettings(JsonObjectConst params,
   data["token"] = screenPendingToken;
   return "accepted";
 }
+static bool screenSettingsRestoreReadbackMatches() {
+  JsonVariantConst actual = screenSnapshot["setting"];
+  if (!actual.is<JsonObjectConst>())
+    return false;
+  return screenSettingsJsonMatches(
+      screenSavedSettings.as<JsonVariantConst>(), actual);
+}
 static void screenRestoreSettings() {
-  if (!screenBridge.extended || screenSettingsSession == screenBridge.session ||
-      screenImage.active)
+  if (!screenBridge.extended || screenImage.active)
     return;
-  if (screenSavedSettings.size()) {
-    if ((screenTail + 1) % 12 == screenHead)
-      return;
-    DynamicJsonDocument doc(1536);
-    String token = "iotcloud-restore-" + String(millis());
-    doc["client_token"] = token;
-    doc["data"] = screenSavedSettings;
-    if (!screenDelivery(screenRoot() + "/mqtt/service/set", doc, 1))
-      return;
-    screenPendingToken = token;
-    screenPendingAt = millis();
-    screenPendingCode = -1;
-    invalidateBusinessStatusCache();
+  const uint32_t session = screenBridge.session;
+  const uint32_t now = millis();
+  if (screenSettingsRestoreState.session != session) {
+    screenSettingsRestoreReset(screenSettingsRestoreState, session);
+    screenSettingsRestoreToken = "";
+    screenSettingsSession = 0;
   }
-  screenSettingsSession = screenBridge.session;
+  if (screenSettingsSession == session)
+    return;
+  if (!screenSavedSettings.size()) {
+    screenSettingsRestoreState.phase = SCREEN_SETTINGS_RESTORE_CONFIRMED;
+    screenSettingsSession = session;
+    return;
+  }
+
+  if (screenSettingsRestoreState.phase == SCREEN_SETTINGS_RESTORE_WAIT_ACK) {
+    if (screenPendingToken != screenSettingsRestoreToken) {
+      screenSettingsRestoreAck(screenSettingsRestoreState, session, now, -3);
+    } else if (screenPendingCode != -1) {
+      if (screenSettingsRestoreAck(screenSettingsRestoreState, session, now,
+                                   screenPendingCode))
+        screenRequestSnapshot();
+    } else if (!screenSettingsRestoreAckTimeout(
+                   screenSettingsRestoreState, session, now, -2)) {
+      return;
+    }
+  }
+
+  if (screenSettingsRestoreState.phase ==
+      SCREEN_SETTINGS_RESTORE_WAIT_READBACK) {
+    if (screenSnapshotAt != screenSettingsRestoreState.snapshot_at) {
+      screenSettingsRestoreReadback(screenSettingsRestoreState, session, now,
+                                    screenSettingsRestoreReadbackMatches());
+    } else if (screenSettingsRestoreDue(
+                   now, screenSettingsRestoreState.retry_at)) {
+      screenSettingsRestoreReadback(screenSettingsRestoreState, session, now,
+                                    false);
+    } else {
+      return;
+    }
+  }
+
+  if (screenSettingsRestoreState.phase == SCREEN_SETTINGS_RESTORE_CONFIRMED) {
+    screenSettingsSession = session;
+    invalidateBusinessStatusCache();
+    return;
+  }
+  if (!screenSettingsRestoreReady(screenSettingsRestoreState, session, now))
+    return;
+  if ((screenTail + 1) % 12 == screenHead)
+    return;
+  if (screenPendingToken.length() && screenPendingCode == -1 &&
+      uint32_t(now - screenPendingAt) < 10000u &&
+      screenPendingToken != screenSettingsRestoreToken)
+    return;
+
+  String token = "iotcloud-restore-" + String(session) + "-" +
+                 String(now) + "-" +
+                 String(screenSettingsRestoreState.attempts + 1);
+  DynamicJsonDocument doc(1536);
+  screenSettingsRestoreBegin(screenSettingsRestoreState, session, now,
+                             screenSnapshotAt);
+  if (!doc.capacity()) {
+    screenSettingsRestoreTransportFailure(screenSettingsRestoreState,
+                                           session, now, -5);
+    return;
+  }
+  doc["client_token"] = token;
+  doc["data"] = screenSavedSettings;
+  if (!screenDelivery(screenRoot() + "/mqtt/service/set", doc, 1)) {
+    screenSettingsRestoreTransportFailure(screenSettingsRestoreState,
+                                           session, now, -6);
+    return;
+  }
+  screenSettingsRestoreToken = token;
+  screenPendingToken = token;
+  screenPendingAt = now;
+  screenPendingCode = -1;
+  invalidateBusinessStatusCache();
 }
 static void screenLoad() {
+  screenAlbumPolicy = screenAlbumPolicyDefault();
+  screenAlbumPolicyAppliedSession = 0;
+  screenAlbumPolicyRetryAt = 0;
   screenStartupAuto = true; // Records written before this option keep the new default.
   scene_defaults(&screenScene);
   appearance_default(&screenAppearance);
@@ -372,6 +457,8 @@ static void screenLoad() {
               !screenUnbase64(doc["layout"], layout.get(), SCENE_BYTES, n) ||
               !scene_decode(&screenScene, layout.get(), n))
             screenConfigLoadError = "invalid_layout";
+          else
+            scene_home_migrate(&screenScene);
         }
         uint8_t policyBytes[DISPLAY_POLICY_BYTES];
         if (!doc["policy"].isNull() &&
@@ -382,6 +469,13 @@ static void screenLoad() {
         if(!doc["appearance"].isNull()&&
            (!screenUnbase64(doc["appearance"],appearanceBytes,sizeof(appearanceBytes),n)||
             !appearance_decode(&screenAppearance,appearanceBytes,n)))screenConfigLoadError="invalid_appearance";
+        if (!doc["album"].isNull()) {
+          ScreenAlbumPolicy restoredAlbum = screenAlbumPolicyDefault();
+          if (!screenAlbumPolicyFromJson(doc["album"], restoredAlbum))
+            screenConfigLoadError = "invalid_album_policy";
+          else
+            screenAlbumPolicy = restoredAlbum;
+        }
         screenWeatherConfig.set(doc["weather"]);
         if(screenWeatherConfig.overflowed()){screenWeatherConfig.clear();screenConfigLoadError="invalid_weather_config";}
         screenSavedSettings.set(doc["settings"]);
@@ -444,6 +538,7 @@ static bool screenBridgeSend(void *, const char *p, size_t n) {
 }
 static void screenExtension(void *, const void *data, size_t n) {
   const uint8_t *p = (const uint8_t *)data;
+  if(n&&p[0]==0x3au){screenSenseReceive(p,n);return;}
   if(n&&p[0]==SCREEN_MSG_FONT_STATUS){screenFontReceive(p,n);return;}
   if(n&&p[0]==SCREEN_MSG_WALLPAPER_STATUS){screenWallpaperReceive(p,n);return;}
   if(n==7&&p[0]==SC_MSG_ACK&&p[1]==SCREEN_MSG_APPEARANCE) {
@@ -608,6 +703,7 @@ static void screenServicesStatus(JsonObject s) {
   s["extension_supported"] = screenBridge.extended;
   s["capabilities"] = screenBridge.capabilities;
   s["layout_revision"] = screenScene.revision;
+  s["layout_defaults_restore_supported"] = bool(screenBridge.extended && (screenBridge.capabilities & SCREEN_CAP_SCENE_V3));
   s["mcu_layout_revision"] = screenSceneAck;
   s["layout_sync"] = screenSyncStep                           ? "syncing"
                      : screenSceneAck == screenScene.revision ? "applied"
@@ -626,6 +722,12 @@ static void screenServicesStatus(JsonObject s) {
   s["weather_available"] = screenWeather.valid && !screenWeather.expired;
   s["weather_provider"] = screenWeather.provider;
   screenBrightnessStatus(s.createNestedObject("brightness"));
+  JsonObject restore = s.createNestedObject("settings_restore");
+  restore["state"] = screenSettingsRestorePhaseName(
+      screenSettingsRestoreState.phase);
+  restore["session"] = screenSettingsRestoreState.session;
+  restore["attempts"] = screenSettingsRestoreState.attempts;
+  restore["last_code"] = screenSettingsRestoreState.last_code;
   screenResourceStatus(s.createNestedObject("resources"));
   screenAppearanceGet(s.createNestedObject("appearance"));
   screenModuleStatus(s.createNestedObject("module"));
@@ -639,6 +741,9 @@ static void screenServicesStatus(JsonObject s) {
   JsonObject ota = s.createNestedObject("ota");
   ota["state"] = screenImage.state;
   ota["error"] = screenOtaErrorText();
+  ota["live_mode"] = screenImage.live;
+  ota["prepare_phase"] = screenOtaPrepare.phase == 1 ? "maintenance_reset" :
+                         screenOtaPrepare.phase == 2 ? "maintenance_nor" : "none";
   ota["sent"] = screenImage.offset;
   ota["size"] = screenImage.size;
   ota["sha256"] = screenHex(screenImage.sha, 32);
@@ -664,6 +769,7 @@ static void screenServicesInit() {
 #include "screen_ota.inc"
 #include "screen_appearance.inc"
 #include "screen_font.inc"
+#include "screen_sense.inc"
 #include "display_policy.inc"
 #include "weather_net.inc"
 #include "screen_media.inc"
@@ -675,19 +781,59 @@ static void screenServicesInit() {
 // clang-format on
 static void screenServicesPoll(uint32_t now) {
   screenMediaPoll(now);
+  if (screenOtaPrepare.phase) {
+    screenOtaPreparePoll(millis());
+    return;
+  }
+  // A verified stage remains exclusively owned until install/cancel/expiry.
+  if (!strcmp(screenImage.state,"staged_verified")) {
+    if(screenOtaErrorText()[0] || !screenOtaStageSessionValid() ||
+       (int32_t)(now-screenImage.deadline)>=0) {
+      screenOtaTraceMark("stage_invalidated");
+      screenOtaError="staged_session_lost_or_expired";
+      screenImage.state="install_failed";
+      screenImage.live=false;
+      invalidateBusinessStatusCache();
+    }
+    return;
+  }
   screenLayoutUpload.expire(now);
   screenModulePowerPoll(now);
+  // Preserve UART RX and media link heartbeats, but defer unrelated scene,
+  // settings, weather, font and reminder work during ESP application OTA.
+  // These tasks can generate bursts of responses while the flash cache is off.
+  if (screenPowerPhase.load()!=POWER_IDLE) return;
   screenAppearancePoll();
-  screenWallpaperPoll(now);screenFontPoll(now);
+  screenWallpaperPoll(now);screenFontPoll(now);screenSensePoll(now);
   if (!strcmp(screenGuard.state, "pending") &&
       (int32_t)(now - screenGuard.deadline) >= 0) {
     screenGuard.state = "timeout";
     invalidateBusinessStatusCache();
   }
+  if (const char *error = screenInstallPoll(now))
+    screenOtaError = error;
+  /* The MCU owns the UART while the committed image is being installed.
+   * Keep parsing Guard heartbeats, but do not emit ordinary business traffic. */
+  if (screenInstallPending()) {
+    // Only a new boot's recovery window may receive RESUME during installation.
+    if (screenGuard.session != screenImage.installSession && screenGuard.mode == 1)
+      screenStartupPoll(now, false);
+    return;
+  }
+  if (screenImage.active && !screenImage.bootstrap && screenGuard.session!=screenImage.installSession) {
+    screenOtaTraceMark("transfer_session_changed");
+    screenOtaError="maintenance_session_changed";
+    screenImage.active=screenImage.pending=false;screenImage.live=false;screenImage.state="install_failed";
+    invalidateBusinessStatusCache();
+  }
   if (screenImage.active && (int32_t)(now - screenImage.deadline) >= 0) {
+    screenOtaTraceMark(screenImage.offset ? "transfer_timeout" : "zero_byte_timeout");
+    if (!screenOtaError.length()) screenOtaError = !strcmp(screenImage.state,"waiting_for_mcu") ? "maintenance_metadata_timeout" : !strcmp(screenImage.state,"waiting_for_start") ? "maintenance_start_timeout" : "transfer_timeout";
     screenImage.active = false;
     screenImage.pending = false;
+    screenImage.live = false;
     screenImage.state = "timeout";
+    invalidateBusinessStatusCache();
   }
   screenStartupPoll(now,screenMediaNegotiating()||screenImage.active||screenUploadBusy||screenFontBusy()||screenWallpaper.active||screenWallpaper.pending);
   screenImportArtifact();
@@ -769,6 +915,10 @@ static bool screenExtendedLine(const uint8_t *p, size_t n) {
     screenSceneAck = 0;
     screenSceneSession = 0;
     screenSettingsSession = 0;
+    screenSettingsRestoreReset(screenSettingsRestoreState, 0);
+    screenSettingsRestoreToken = "";
   }
   return false;
 }
+
+#include "screen_config_backup.inc"

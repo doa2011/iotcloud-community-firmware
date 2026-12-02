@@ -58,7 +58,11 @@ int main(void){
  assert(b.extended&&b.capabilities==(supported&~SCREEN_CAP_PAGE_POLICY));
  assert(screen_caps_accept(&peer,sent,sent_size-2)&&peer.ready);
  bry_bridge_reset(&b);
- uint32_t legacy=supported&~(SCREEN_CAP_MEDIA|SCREEN_CAP_IMAGE|SCREEN_CAP_BINARY_LINK|SCREEN_CAP_URL_PUSH|SCREEN_CAP_PUSH_UPDATE|SCREEN_CAP_PUSH_POLICY|SCREEN_CAP_PAGE_POLICY);
+ n=screen_caps_offer(&peer,frame,sizeof(frame),464,supported&~SCREEN_CAP_WEATHER_ICON);bry_bridge_feed(&b,frame,n);
+ assert(b.extended&&b.capabilities==(supported&~SCREEN_CAP_WEATHER_ICON));
+ n=screen_caps_offer(&peer,frame,sizeof(frame),465,supported&~SCREEN_CAP_SENSE_INSTALL);bry_bridge_feed(&b,frame,n);
+ assert(b.extended&&b.capabilities==(supported&~SCREEN_CAP_SENSE_INSTALL));
+ uint32_t legacy=supported&~(SCREEN_CAP_MEDIA|SCREEN_CAP_IMAGE|SCREEN_CAP_BINARY_LINK|SCREEN_CAP_URL_PUSH|SCREEN_CAP_PUSH_UPDATE|SCREEN_CAP_PUSH_POLICY|SCREEN_CAP_PAGE_POLICY|SCREEN_CAP_WEATHER_ICON|SCREEN_CAP_SENSE_INSTALL);
  n=screen_caps_offer(&peer,frame,sizeof(frame),459,legacy);bry_bridge_feed(&b,frame,n);
  assert(b.extended&&b.capabilities==legacy&&screen_caps_accept(&peer,sent,sent_size-2));
  puts("bridge: stock fallback, chunking, replay, session and overflow recovery passed");

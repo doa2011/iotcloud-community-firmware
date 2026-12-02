@@ -18,6 +18,8 @@ static unsigned screenAppearanceAttempts;
 static const char *screenAppearanceError="";
 static bool screenRecovering,screenUploadBusy,saveOk=true,sendOk=true;
 static struct {bool active=false;}screenImage;
+static bool otaInstallLease;
+static bool screenOtaPowerLeaseActive(){return screenImage.active||otaInstallLease;}
 static uint32_t ms;
 static unsigned saves;
 static std::vector<uint8_t> sent;
@@ -37,6 +39,7 @@ static void screenWeatherLanguageChanged(){languageChanges++;}
 static bool screenFontBusy();
 #include "screen_appearance.inc"
 #include "screen_font.inc"
+#include "screen_sense.inc"
 static std::vector<uint8_t> payload(){uint8_t p[SCREEN_LINK_CHUNK];size_t n=sizeof(p);uint32_t session,seq;assert(screen_link_decode((const char*)sent.data(),sent.size()-2,&session,&seq,p,&n));return {p,p+n};}
 int main(){
  screenBridge.send=brySend;screenBridge.extended=true;screenBridge.session=17;screenBridge.capabilities=SCREEN_CAP_APPEARANCE|SCREEN_CAP_WALLPAPER;
@@ -99,6 +102,7 @@ int main(){
  scene_put32(font+28,scene_crc32(font,28));
  params.clear();params["header"]=screenBase64(font,32);
  auto fontCall=[&](const char *action){out.clear();return screenFontCommand(String(action),params.as<JsonObjectConst>(),out.to<JsonObject>());};
+ screenSense.pending=true;assert(screenFontBusy());assert(!strcmp(fontCall("screen.font.begin"),"busy"));screenSense.pending=false;
  screenWallpaper.active=true;assert(!strcmp(fontCall("screen.font.begin"),"busy"));screenWallpaper.active=false;
  screenImage.active=true;assert(!strcmp(fontCall("screen.font.begin"),"busy"));screenImage.active=false;
  assert(!strcmp(fontCall("screen.font.begin"),"ok"));assert(screenFont.pending&&payload()[0]==SCREEN_MSG_FONT);
@@ -116,5 +120,42 @@ int main(){
  fa[3]=RESOURCE_READY;scene_put32(fa+4,screenFont.request);scene_put32(fa+12,123);scene_put32(fa+16,1);screenFontReceive(fa,20);
  assert(!screenFontBusy()&&screenFont.crc==123&&screenFont.generation==1);
  screenBridge.session++;screenFontReceive(fa,20);screenFontPoll(ms);assert(!screenFont.have&&!screenFont.active);
+ screenBridge.capabilities|=SCREEN_CAP_SENSE_INSTALL;screenSensePoll(ms);
+ params.clear();out.clear();assert(!strcmp(screenSenseCommand(String("screen.sense.get"),params.as<JsonObjectConst>(),out.to<JsonObject>()),"ok"));assert(screenSenseBusy());
+ uint8_t sa[20]={0x3a,1,0,0};scene_put32(sa+4,screenSense.request);screenSenseReceive(sa,20);assert(!screenSenseBusy());
+ auto receipt=screenSense.request;previous=sent;ms+=501;
+ params["passive"]=true;out.clear();assert(!strcmp(screenSenseCommand(String("screen.sense.get"),params.as<JsonObjectConst>(),out.to<JsonObject>()),"ok"));
+ assert(screenSense.request==receipt&&sent==previous&&!screenSenseBusy());
+ params.clear();out.clear();assert(!strcmp(screenSenseCommand(String("screen.sense.get"),params.as<JsonObjectConst>(),out.to<JsonObject>()),"ok"));
+ assert(screenSense.request!=receipt&&screenSenseBusy());
+ scene_put32(sa+4,screenSense.request);screenSenseReceive(sa,20);
+ auto previewCall=[&](const char *action){out.clear();return screenSenseCommand(String(action),params.as<JsonObjectConst>(),out.to<JsonObject>());};
+ params.clear();params["mode"]=3;assert(!strcmp(previewCall("screen.sense.preview.start"),"not_ready"));
+ params.clear();assert(!strcmp(previewCall("screen.sense.preview.get"),"ok"));
+ assert(screenSensePreview.pending&&screenSense.request!=0);
+ uint8_t pa[44]={0x3a,2,0,0};scene_put32(pa+4,screenSensePreview.request);
+ scene_put32(pa+12,3);scene_put32(pa+16,120);
+ screenSenseReceive(pa,sizeof(pa));assert(screenSensePreview.have&&!screenSensePreview.pending&&screenSensePreview.entries==120);
+ auto installReceipt=screenSense.request;auto previewReceipt=screenSensePreview.request;previous=sent;
+ assert(!strcmp(previewCall("screen.sense.preview.receipt.get"),"ok"));
+ assert(sent==previous&&screenSensePreview.request==previewReceipt&&screenSense.request==installReceipt);
+ params["mode"]=3;assert(!strcmp(previewCall("screen.sense.preview.start"),"ok"));
+ pa[3]=3;scene_put32(pa+4,screenSensePreview.request);scene_put32(pa+8,60000);
+ screenSenseReceive(pa,sizeof(pa));assert(screenSensePreview.mode==3&&screenSensePreview.remaining==60000);
+ params.clear();assert(!strcmp(previewCall("screen.sense.preview.stop"),"ok"));
+ pa[3]=0;scene_put32(pa+4,screenSensePreview.request);scene_put32(pa+8,0);
+ screenSenseReceive(pa,sizeof(pa));assert(screenSensePreview.mode==0&&screenSense.request==installReceipt);
+ // Explicit resource replacement uses the begin offset flag, not arbitrary NOR addresses.
+ uint8_t senseHeader[16]={};memcpy(senseHeader,"IOTSNS01",8);scene_put32(senseHeader+8,39);senseHeader[12]=1;
+ params.clear();params["header"]=screenBase64(senseHeader,16);params["crc32"]=123;params["replace"]=1;
+ otaInstallLease=true;assert(!strcmp(previewCall("screen.sense.begin"),"busy"));otaInstallLease=false;
+ params["replace"]=2;assert(!strcmp(previewCall("screen.sense.begin"),"invalid_params"));params["replace"]=1;
+ assert(!strcmp(previewCall("screen.sense.begin"),"ok"));p=payload();
+ assert(p.size()==32&&p[0]==0x39&&p[2]==WP_BEGIN&&scene_u32(p.data()+8)==1);
+ sa[3]=7;scene_put32(sa+4,screenSense.request);scene_put32(sa+8,16);screenSenseReceive(sa,20);
+ assert(screenSense.active&&!screenSense.pending);
+ params.clear();assert(!strcmp(previewCall("screen.sense.cancel"),"ok"));
+ sa[3]=5;scene_put32(sa+4,screenSense.request);screenSenseReceive(sa,20);assert(!screenSenseBusy());
+
 
 }

@@ -1,6 +1,7 @@
 /* Exercise the production ESP UART owner against the production MCU receiver.
  */
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
@@ -86,15 +87,18 @@ static struct {
 #define portENTER_CRITICAL(p) ((void)(p))
 #define portEXIT_CRITICAL(p) ((void)(p))
 struct ScreenImage {
-  bool valid = false, active = false, pending = false, bootstrap = false;
+  bool valid = false, active = false, pending = false, bootstrap = false, live = false;
   uint32_t features = 0;
   uint32_t size = 0, offset = 0, chunk = 0, deadline = 0;
+  uint32_t installSession = 0; // session before activation
   uint8_t md5[16] = {}, sha[32] = {};
   const char *state = "empty";
 };
 static ScreenImage screenImage;
+static std::atomic<bool> screenJpegBusy{false};
 static struct { bool extended = false; } screenBridge;
 static bool screenRecovering;
+static String deviceId("d0ef76255dcc");
 static std::vector<uint8_t> image(BRY_IMAGE_LIMIT), nor(0x68000);
 static std::string toMcu, toEsp;
 static unsigned business;
@@ -124,6 +128,11 @@ static size_t screenUartWrite(const uint8_t *bytes, size_t size) {
 }
 static bool screenGuardAnnounce(const String &);
 static bool screenGuardImageAnnounce(const String &);
+static bool screenOtaActive();
+static String screenHex(const uint8_t *, size_t);
+static String screenBase64(const uint8_t *, size_t);
+static const char *screenOtaErrorText();
+#include "../screen_guard.inc"
 #include "../screen_ota.inc"
 static unsigned blockedBusiness;
 static String screenBase64(const uint8_t *p, size_t n) {
@@ -132,23 +141,26 @@ static String screenBase64(const uint8_t *p, size_t n) {
   assert(used);
   return std::string(wire + 40, used - 42);
 }
-#include "../screen_guard.inc"
 static void testLinkReset() {
   const char *normal = "3 12345678 0 0 30000 00000403 00001400 00003001 00000000";
   unsigned invalidated = invalidations, refreshed = refreshes;
+  deviceId=String("000000000000");assert(!screenBusinessLinkRecover()&&toMcu.empty());
+  deviceId=String("d0ef76255dcx");assert(!screenBusinessLinkRecover()&&toMcu.empty());
+  deviceId=String("d0ef76255dcc");
   screenImage.active = true;
   assert(screenGuardAnnounce(normal) && !screenGuard.linkReset && toMcu.empty());
   assert(invalidations == ++invalidated && refreshes == refreshed);
   screenImage.active = false;
   assert(screenGuardAnnounce(normal) && screenGuard.linkReset);
   assert(invalidations == invalidated && refreshes == ++refreshed);
-  assert(toMcu == "\r\n+screen_link_reset:1\r\n");
+  assert(toMcu == "\r\n+mac:D0EF76255DCC\r\n+screen_link_reset:1\r\n");
   toMcu.clear();
   assert(screenGuardAnnounce(normal) && toMcu.empty());
   assert(invalidations == invalidated && refreshes == ++refreshed);
   testMillis += 15000;
-  assert(screenGuardAnnounce(normal) && toMcu.empty());
+  assert(screenGuardAnnounce(normal) && toMcu == "\r\n+mac:D0EF76255DCC\r\n+screen_link_reset:1\r\n");
   assert(invalidations == ++invalidated && refreshes == refreshed);
+  toMcu.clear();
   screenGuard = {};
   screenBridge.extended = true;
   assert(screenGuardAnnounce(normal) && screenGuard.linkReset && toMcu.empty());
@@ -165,9 +177,60 @@ static void testLinkReset() {
   assert(invalidations == ++invalidated);
   assert(screenGuardImageAnnounce(image));
   assert(invalidations == invalidated);
+  screenImage.state = "staged_verified";
+  screenImage.active = false;
+  assert(screenOtaPowerLeaseActive());
   screenImage.state = "installing";
+  screenImage.installSession = screenGuard.session;
+  screenImage.deadline = testMillis + 240000;
+  assert(screenOtaPowerLeaseActive());
   assert(screenGuardImageAnnounce(image));
-  assert(invalidations == ++invalidated && !strcmp(screenImage.state, "installed"));
+  assert(invalidations == invalidated && screenInstallPending());
+  // An ACK or same-session digest is not evidence of a successful reboot.
+  screenGuard.operation = GUARD_INSTALL;
+  screenGuard.state = "complete";
+  assert(!screenInstallPoll(testMillis + 239999) && screenInstallPending());
+  const char *error = screenInstallPoll(testMillis + 240000);
+  assert(error && !strcmp(error, "install_boot_timeout"));
+  assert(!strcmp(screenImage.state, "timeout") && invalidations == ++invalidated);
+  screenImage.state = "installing";
+  screenImage.deadline = testMillis + 240000;
+  assert(screenGuardAnnounce("3 87654321 0 1 30000 00000403 00001400 00003001 00000000"));
+  assert(invalidations == ++invalidated);
+  assert(screenGuardImageAnnounce(image) && screenInstallPending());
+  assert(invalidations == ++invalidated);
+  toMcu.clear();
+  const char *newNormal = "3 87654321 0 0 30000 00000403 00001400 00003001 00000000";
+  assert(screenGuardAnnounce(newNormal) && toMcu.empty() && !screenGuard.linkReset);
+  assert(invalidations == ++invalidated);
+  assert(!screenInstallPoll(testMillis) && !strcmp(screenImage.state, "installed"));
+  assert(invalidations == ++invalidated && !screenOtaPowerLeaseActive());
+  assert(screenGuardAnnounce(newNormal) && toMcu == "\r\n+mac:D0EF76255DCC\r\n+screen_link_reset:1\r\n");
+  ++refreshed;
+  toMcu.clear();
+  assert(screenGuardAnnounce(newNormal) && toMcu.empty());
+  ++refreshed;
+  screenBridge.extended = true;
+  testMillis += 5000;
+  assert(screenGuardAnnounce(newNormal) && toMcu.empty());
+  ++refreshed;
+  screenBridge.extended = false;
+  /* Errors emitted after end_ota must be retained and release the install
+   * lease only after the MCU explicitly reports a failed handoff. */
+  screenImage.active = false;
+  screenImage.state = "installing";
+  screenImage.installSession = screenGuard.session;
+  screenImage.deadline = testMillis + 240000;
+  screenOtaError = "";
+  assert(screenOtaPowerLeaseActive());
+  assert(screenOtaCommand("screen_ota_error", "reset_handoff_busy"));
+  assert(!strcmp(screenOtaErrorText(), "reset_handoff_busy"));
+  assert(!screenInstallPoll(testMillis));
+  assert(!strcmp(screenImage.state, "install_failed"));
+  assert(!screenOtaPowerLeaseActive());
+  assert(invalidations == ++invalidated);
+  screenOtaError = "";
+  toMcu.clear();
   assert(screenGuardImageAnnounce("1 10000000000000000000000000000000"));
   assert(invalidations == ++invalidated);
   assert(screenGuardAnnounce("3 98765432 0 0 30000 00000403 00001400 00003001 00000000"));
@@ -175,7 +238,7 @@ static void testLinkReset() {
   toMcu.clear();
   screenGuard = {};
   screenImage.state = "empty";
-  testMillis -= 15000;
+  testMillis -= 20000;
 }
 static unsigned screenHead, screenTail;
 static struct { String wire; } screenQueue[12];
@@ -203,22 +266,31 @@ static bool screenFields(JsonObjectConst params, const char *fields) {
   }
   return true;
 }
+static bool senseBusy;
+static bool screenSenseBusy(){return senseBusy;}
 #include "../screen_update_start.inc"
 static void testUpdateStart() {
   DynamicJsonDocument doc(256);
   JsonObject params = doc.to<JsonObject>();
   params["mode"] = "factory-bootstrap";
   params["sha256"] = screenHex(screenImage.sha, 32);
-  /* A complete application has no recovery-only feature marker. No original
-   * version string or boot-export record participates in this start path. */
+  /* Factory bootstrap remains a separate stock-MQTT installation path. */
   assert(screenImage.features == 0 && !screenGuardAvailable());
   screenHead = 0;
   screenTail = 2;
   screenQueue[0].wire = "old-weather";
   screenQueue[1].wire = "old-clock";
+  screenJpegBusy.store(true);
+  assert(!strcmp(screenUpdateStart(params), "busy"));
+  assert(!screenImage.active && deliveries == 0);
+  screenJpegBusy.store(false);
+  senseBusy=true;
+  assert(!strcmp(screenUpdateStart(params), "busy"));
+  senseBusy=false;
   assert(!strcmp(screenUpdateStart(params), "accepted"));
   assert(deliveries == 1 && screenImage.active && screenImage.bootstrap);
-  assert(screenHead == screenTail && !screenQueue[0].wire.length());
+  assert(!screenImage.live && screenHead == screenTail &&
+         !screenQueue[0].wire.length());
   screenImage.active = false;
   params["sha256"] = "wrong-digest";
   assert(!strcmp(screenUpdateStart(params), "invalid_firmware"));
@@ -239,19 +311,79 @@ static void testUpdateStart() {
   params.remove("sha256");
   params["mode"] = "stage";
   assert(!strcmp(screenUpdateStart(params), "not_ready"));
-  /* Community staging uses its maintenance endpoint, never the stock trigger. */
-  assert(screenGuardAnnounce("3 12345678 0 1 30000 00000403 00001400 00003001 00000000"));
+
+  /* The unchanged WebUI stage request now uses the normal live session. */
+  assert(screenGuardAnnounce("3 12345678 0 0 0 00000000 00000000 00000000 00000000"));
+  toMcu.clear();
+  assert(!strcmp(screenUpdateStart(params), "not_ready")); // no source MD5
+  assert(toMcu.empty() && !screenImage.active);
+  assert(screenGuardImageAnnounce("1 0123456789abcdef0123456789abcdef"));
   assert(!strcmp(screenUpdateStart(params), "accepted"));
-  assert(!screenImage.bootstrap && toMcu == "+screen_recover:1\r\n");
+  assert(screenImage.active && screenImage.live && !screenOtaPrepare.phase);
+  assert(screenImage.installSession == 0x12345678);
+  assert(toMcu == "\r\n+screen_recover:1\r\n");
+  assert(screenOtaStageSessionValid() && screenOtaPowerLeaseActive());
+  assert(screenGuard.operation != GUARD_RESET);
+  screenImage.sha[0] ^= 1;
+  assert(!screenOtaStageSessionValid());
+  screenImage.sha[0] ^= 1;
+  assert(screenOtaStageSessionValid());
+  assert(screenGuardImageAnnounce("1 fedcba9876543210fedcba9876543210"));
+  assert(!screenOtaStageSessionValid());
+  assert(screenGuardImageAnnounce("1 0123456789abcdef0123456789abcdef"));
+  assert(screenOtaStageSessionValid());
+  assert(screenGuardAnnounce("3 87654321 0 0 0 00000000 00000000 00000000 00000000"));
+  assert(!screenOtaStageSessionValid());
+  screenImage.active = false;
+  screenImage.live = false;
+  screenImage.state = "cancelled";
+  toMcu.clear();
+
+  /* An MCU already in recovery must also ACK Quad before raw transfer. */
+  screenGuard = {};
+  assert(screenGuardAnnounce("3 12345678 0 3 30000 00000403 00001400 00003001 00000000"));
+  assert(!strcmp(screenUpdateStart(params), "accepted"));
+  assert(screenOtaPrepare.phase == 2 && screenGuard.operation == GUARD_NOR_MODE);
+  assert(toMcu.find("+screen_recover:1") == std::string::npos);
+  toMcu.clear(); // The Quad request has been delivered.
+  screenGuard.state = "complete";
+  screenGuard.result = GUARD_OK;
+  screenOtaPreparePoll(testMillis);
+  assert(!screenOtaPrepare.phase && screenImage.active &&
+         toMcu == "+screen_recover:1\r\n");
   screenImage.active = false;
   toMcu.clear();
-  params["mode"] = "factory-bootstrap";
-  params["sha256"] = screenHex(screenImage.sha, 32);
-  assert(!strcmp(screenUpdateStart(params), "invalid_firmware"));
+
+  /* A session change while waiting for Quad ACK must abort safely. */
   screenGuard = {};
+  assert(screenGuardAnnounce("3 12345678 0 3 30000 00000403 00001400 00003001 00000000"));
+  assert(!strcmp(screenUpdateStart(params), "accepted"));
+  assert(screenOtaPrepare.phase == 2 && screenGuard.operation == GUARD_NOR_MODE);
+  assert(screenGuardAnnounce("3 98765432 0 3 30000 00000403 00001400 00003001 00000000"));
+  screenOtaPreparePoll(testMillis);
+  assert(!screenOtaPrepare.phase && !screenImage.active &&
+         !strcmp(screenOtaErrorText(), "maintenance_session_changed"));
+  screenOtaError = "";
+  toMcu.clear();
+
+  /* A normal Guard operation already pending must block reset/start. */
+  screenGuard = {};
+  assert(screenGuardAnnounce("3 12345678 0 0 0 00000000 00000000 00000000 00000000"));
+  toMcu.clear();
+  screenGuard.state = "pending";
+  assert(!strcmp(screenUpdateStart(params), "busy"));
+  assert(!screenImage.active && !screenOtaPrepare.phase);
+
+  /* A stale heartbeat cannot authorize the first reset request. */
+  screenGuard.state = "ready";
+  testMillis += 16000;
+  assert(!strcmp(screenUpdateStart(params), "not_ready"));
+  assert(!screenImage.active && !screenOtaPrepare.phase);
   screenRecovering = false;
 }
 static screen_guard guard;
+static unsigned restartCalls=0;
+static void restartGuard(void *) { ++restartCalls; }
 static unsigned diagnosticNor=3;
 static bool selectNor(void *,unsigned mode){diagnosticNor=mode;return true;}
 static bool bootRead(void *, uint32_t at, void *p, size_t n) {
@@ -339,6 +471,12 @@ int main(int argc, char **argv) {
                            "cancel_ota", "screen_ota_error", "screen_image", "screen_recovery"})
     assert(screenOtaCommandAllowed(cmd));
   screenImage.active = false;
+  screenImage.state = "installing";
+  for (const char *cmd : {"pub", "version?", "wifi_state?", "unknown", "screen_media"})
+    assert(!screenOtaCommandAllowed(cmd));
+  assert(screenOtaPowerLeaseActive());
+  screenImage.state = "installed";
+  assert(!screenOtaPowerLeaseActive());
   assert(screenOtaCommandAllowed("pub") && screenOtaCommandAllowed("version?"));
   screenOtaReplyError("pub", 0x43);
   assert(!strcmp(screenOtaErrorText(), "reply_pub_0043"));
@@ -396,8 +534,22 @@ int main(int argc, char **argv) {
     assert(!strcmp(screenImage.state, screenImage.bootstrap ? "factory_installing" : "staged_verified"));
     assert(image ==
            std::vector<uint8_t>(nor.begin(), nor.begin() + image.size()));
+    if (pass != 2) {
+      /* The host explicitly cancels this staged image before the next pass. */
+      toMcu = "+download_bin:ERROR<0070>\r\n";
+      pump(m);
+      assert(!m.staged && !maintenance_media_blocked(&m));
+      screenImage.state = "cancelled";
+      assert(!screenOtaPowerLeaseActive());
+    }
   }
   screenImage.bootstrap = false;
+  /* Both staging and installation retain exclusive UART ownership. */
+  screenImage.state = "staged_verified";
+  assert(screenOtaPowerLeaseActive());
+  assert(!screenBusinessSend("blocked",7));
+  screenImage.state = "installed";
+  assert(!screenOtaPowerLeaseActive());
   assert(blockedBusiness >= 3 * BRY_IMAGE_LIMIT / 1024);
   assert(screenBusinessSend("business-resumed\r\n", 18));
   assert(toMcu == "business-resumed\r\n");
@@ -436,6 +588,10 @@ int main(int argc, char **argv) {
   assert(screenOtaCommand("screen_recovery", "3 12345678 0 1 30000 00000403 00001400 00003001 00000000"));
   assert(screenGuardAvailable() && screenRecovering);
   DynamicJsonDocument status(2048);
+  screenJpegBusy.store(true);
+  assert(!strcmp(screenGuardRequest(GUARD_HOLD, 0, 0, status.to<JsonObject>()), "busy"));
+  assert(toMcu.empty());
+  screenJpegBusy.store(false);
   assert(!strcmp(screenGuardRequest(GUARD_HOLD, 0, 0, status.to<JsonObject>()), "accepted"));
   pump(m);
   assert(guard.held && !strcmp(screenGuard.state, "complete"));
@@ -467,6 +623,8 @@ int main(int argc, char **argv) {
   scene_put32(memory+58,0x16001);
   scene_put32(memory+62,0x01000000);
   memory[1] = 3;
+  /* STAGE_OTA_HANDOFF=19 must not be discarded by the v4 parser. */
+  scene_put32(memory + 6, 19);
   scene_put32(memory + 66, 0x80191b60);
   scene_put32(memory + 70, 0x80191b68);
   scene_put32(memory + 74, 0x801a44ac);
@@ -479,6 +637,7 @@ int main(int argc, char **argv) {
   assert(!strcmp(screenGuard.state, "pending"));
   screenGuardStatus(status.to<JsonObject>(), false);
   assert(status["diagnostic"]["version"] == 3 &&
+         status["diagnostic"]["stage"] == 19 &&
          status["diagnostic"]["fault_pc"] == 0x194bc &&
          status["diagnostic"]["control_actual"] == 0x80191b60 &&
          status["diagnostic"]["control_expected"] == 0x80191b68 &&
@@ -552,6 +711,24 @@ int main(int argc, char **argv) {
   assert(!guard.held && !strcmp(screenGuard.state, "complete"));
   assert(screenOtaCommand("screen_recovery", "3 98765432 0 1 30000 00000403 00001400 00003001 00000000"));
   assert(!screenGuard.hasDiagnostic);
+  // A forced fault-recovery session may explicitly request a non-destructive
+  // MCU restart. The production MCU Guard parser must ACK and invoke restart.
+  guard_init(&guard,0x87654321,testMillis,true);
+  guard.send=fromMcu;
+  guard.restart=restartGuard;
+  assert(screenOtaCommand("screen_recovery",
+      "3 87654321 0 3 0 00000000 00000000 00000000 00000000"));
+  DynamicJsonDocument invalidParams(64), invalidReply(128);
+  invalidParams["unexpected"]=true;
+  assert(!strcmp(screenRecoveryRestart(invalidParams.as<JsonObjectConst>(),
+      invalidReply.to<JsonObject>()),"invalid_params"));
+  DynamicJsonDocument restartParams(64), restartReply(128);
+  assert(!strcmp(screenRecoveryRestart(restartParams.as<JsonObjectConst>(),
+      restartReply.to<JsonObject>()),"accepted"));
+  pump(m);
+  assert(restartCalls==1 && guard.forced);
+  assert(!strcmp(screenGuard.state,"complete") && screenGuard.operation==GUARD_RESTART);
+  puts("production recovery owners: forced-mode restart ACK and MCU restart callback passed");
   puts("production recovery owners: hold, full 80 KiB CRC/base64 export and resume passed");
   puts("production ESP owner <-> MCU: two full 421888-byte UART transfers, "
        "real MD5/SHA, NOR readback, no unsolicited update, cancel/error and "
