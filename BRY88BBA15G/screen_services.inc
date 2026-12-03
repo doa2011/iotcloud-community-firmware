@@ -45,6 +45,7 @@ static void screenSensePoll(uint32_t);
 static void screenWeatherPerfReceive(const uint8_t *,size_t);
 static void screenWeatherPerfPoll(uint32_t);
 static const char *screenWeatherPerfCommand(const String &,JsonObjectConst,JsonObject);
+static bool screenFields(JsonObjectConst,const char *);
 static const char *screenSenseCommand(const String &,JsonObjectConst,JsonObject);
 static void screenWallpaperReceive(const uint8_t *,size_t);
 static void screenWallpaperPoll(uint32_t);
