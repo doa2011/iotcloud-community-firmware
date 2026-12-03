@@ -42,6 +42,9 @@ static bool screenFontBusy();
 static bool screenSenseBusy();
 static void screenSenseReceive(const uint8_t *,size_t);
 static void screenSensePoll(uint32_t);
+static void screenWeatherPerfReceive(const uint8_t *,size_t);
+static void screenWeatherPerfPoll(uint32_t);
+static const char *screenWeatherPerfCommand(const String &,JsonObjectConst,JsonObject);
 static const char *screenSenseCommand(const String &,JsonObjectConst,JsonObject);
 static void screenWallpaperReceive(const uint8_t *,size_t);
 static void screenWallpaperPoll(uint32_t);
@@ -538,6 +541,7 @@ static bool screenBridgeSend(void *, const char *p, size_t n) {
 }
 static void screenExtension(void *, const void *data, size_t n) {
   const uint8_t *p = (const uint8_t *)data;
+  if(n&&p[0]==SCREEN_MSG_WEATHER_PERFORMANCE_STATUS){screenWeatherPerfReceive(p,n);return;}
   if(n&&p[0]==0x3au){screenSenseReceive(p,n);return;}
   if(n&&p[0]==SCREEN_MSG_FONT_STATUS){screenFontReceive(p,n);return;}
   if(n&&p[0]==SCREEN_MSG_WALLPAPER_STATUS){screenWallpaperReceive(p,n);return;}
@@ -804,7 +808,7 @@ static void screenServicesPoll(uint32_t now) {
   // These tasks can generate bursts of responses while the flash cache is off.
   if (screenPowerPhase.load()!=POWER_IDLE) return;
   screenAppearancePoll();
-  screenWallpaperPoll(now);screenFontPoll(now);screenSensePoll(now);
+  screenWallpaperPoll(now);screenFontPoll(now);screenSensePoll(now);screenWeatherPerfPoll(now);
   if (!strcmp(screenGuard.state, "pending") &&
       (int32_t)(now - screenGuard.deadline) >= 0) {
     screenGuard.state = "timeout";

@@ -1,3 +1,100 @@
+
+/* Weather renderer controls are persisted with the existing screen settings.
+ * The MCU keeps only runtime telemetry; ESP32 replays config on each link session. */
+static struct {
+ uint32_t request=0,session=0,deadline=0,retry_at=0,at=0;
+ uint32_t draw_calls=0,draw_total_us=0,draw_max_us=0,draw_pixels=0;
+ uint16_t effective_interval_ms=0;
+ uint8_t code=0;
+ bool pending=false,have=false,dirty=true;
+ const char *state="idle";
+} screenWeatherPerf;
+static void screenWeatherPerfConfig(uint8_t &mode,uint8_t &complexity,uint16_t &interval){
+ JsonObjectConst c=screenSavedSettings["weather_performance"].as<JsonObjectConst>();
+ unsigned m=c["mode"]|0u,q=c["complexity"]|1u,t=c["interval_ms"]|50u;
+ if(m>1||q>2||t<33||t>100){m=0;q=1;t=50;}
+ mode=(uint8_t)m;complexity=(uint8_t)q;interval=(uint16_t)t;
+}
+static void screenWeatherPerfGet(JsonObject out){
+ uint8_t mode,complexity;uint16_t interval;screenWeatherPerfConfig(mode,complexity,interval);
+ bool supported=(screenBridge.capabilities&SCREEN_CAP_WEATHER_PERFORMANCE)!=0;
+ bool available=screenWeatherPerf.have&&screenWeatherPerf.session==screenBridge.session;
+ out["supported"]=supported;out["available"]=available;out["state"]=supported?screenWeatherPerf.state:"unsupported";
+ out["session"]=screenWeatherPerf.session;out["request"]=screenWeatherPerf.request;
+ out["mode"]=mode;out["complexity"]=complexity;out["interval_ms"]=interval;
+ out["effective_interval_ms"]=available?screenWeatherPerf.effective_interval_ms:0;
+ out["draw_calls"]=available?screenWeatherPerf.draw_calls:0;
+ out["draw_total_us"]=available?screenWeatherPerf.draw_total_us:0;
+ out["draw_max_us"]=available?screenWeatherPerf.draw_max_us:0;
+ out["draw_pixels"]=available?screenWeatherPerf.draw_pixels:0;
+}
+static bool screenWeatherPerfSend(unsigned op){
+ if(!(screenBridge.capabilities&SCREEN_CAP_WEATHER_PERFORMANCE))return false;
+ uint8_t mode=0,complexity=0;uint16_t interval=0;
+ if(op==SCREEN_WEATHER_PERFORMANCE_SET)screenWeatherPerfConfig(mode,complexity,interval);
+ uint8_t p[SCREEN_WEATHER_PERFORMANCE_REQUEST_BYTES]={SCREEN_MSG_WEATHER_PERFORMANCE,1,(uint8_t)op,mode,complexity,(uint8_t)interval,(uint8_t)(interval>>8),0};
+ if(!++screenWeatherPerf.request)++screenWeatherPerf.request;
+ scene_put32(p+8,screenWeatherPerf.request);
+ if(!bry_bridge_send(&screenBridge,p,sizeof(p),SCREEN_CAP_WEATHER_PERFORMANCE))return false;
+ screenWeatherPerf.session=screenBridge.session;screenWeatherPerf.pending=true;
+ screenWeatherPerf.deadline=millis()+5000;screenWeatherPerf.state="pending";screenWeatherPerf.dirty=false;
+ return true;
+}
+static void screenWeatherPerfReceive(const uint8_t *p,size_t n){
+ if(n!=SCREEN_WEATHER_PERFORMANCE_STATUS_BYTES||p[0]!=SCREEN_MSG_WEATHER_PERFORMANCE_STATUS||
+    p[1]!=1||p[2]>1||!screenWeatherPerf.pending||
+    scene_u32(p+12)!=screenWeatherPerf.request||screenWeatherPerf.session!=screenBridge.session)return;
+ screenWeatherPerf.pending=false;screenWeatherPerf.have=true;screenWeatherPerf.at=millis();
+ screenWeatherPerf.code=p[2];screenWeatherPerf.state=p[2]?"mcu_rejected":"complete";
+ screenWeatherPerf.effective_interval_ms=(uint16_t)(p[7]|(uint16_t)p[8]<<8);
+ screenWeatherPerf.draw_calls=scene_u32(p+16);screenWeatherPerf.draw_total_us=scene_u32(p+20);
+ screenWeatherPerf.draw_max_us=scene_u32(p+24);screenWeatherPerf.draw_pixels=scene_u32(p+28);
+ invalidateBusinessStatusCache();
+}
+static void screenWeatherPerfPoll(uint32_t now){
+ if(screenWeatherPerf.session!=screenBridge.session){
+  screenWeatherPerf.session=screenBridge.session;screenWeatherPerf.pending=false;
+  screenWeatherPerf.have=false;screenWeatherPerf.dirty=true;screenWeatherPerf.retry_at=now;
+  screenWeatherPerf.state="syncing";
+ }
+ if(!(screenBridge.capabilities&SCREEN_CAP_WEATHER_PERFORMANCE)){screenWeatherPerf.state="unsupported";return;}
+ if(screenWeatherPerf.pending&&(int32_t)(now-screenWeatherPerf.deadline)>=0){
+  screenWeatherPerf.pending=false;screenWeatherPerf.dirty=true;screenWeatherPerf.retry_at=now+1000;
+  screenWeatherPerf.state="timeout";invalidateBusinessStatusCache();
+ }
+ if(!screenWeatherPerf.dirty||screenWeatherPerf.pending||
+    (int32_t)(now-screenWeatherPerf.retry_at)<0||screenSenseBusy()||
+    screenFontBusy()||screenWallpaper.active||screenWallpaper.pending||
+    screenOtaPowerLeaseActive()||screenRecovering||screenUploadBusy)return;
+ if(!screenWeatherPerfSend(SCREEN_WEATHER_PERFORMANCE_SET)){
+  screenWeatherPerf.state="queued";screenWeatherPerf.retry_at=now+500;
+ }
+}
+static const char *screenWeatherPerfCommand(const String &action,JsonObjectConst params,JsonObject out){
+ if(action=="screen.weather.performance.get"){
+  if(params.size())return "invalid_params";
+  screenWeatherPerfPoll(millis());screenWeatherPerfGet(out);return "ok";
+ }
+ if(action!="screen.weather.performance.set")return "unknown_action";
+ if(!screenFields(params,"|mode||complexity||interval_ms|")||
+    !params["mode"].is<unsigned>()||!params["complexity"].is<unsigned>()||
+    !params["interval_ms"].is<unsigned>())return "invalid_params";
+ unsigned mode=params["mode"],complexity=params["complexity"],interval=params["interval_ms"];
+ if(mode>1||complexity>2||interval<33||interval>100)return "invalid_params";
+ uint8_t old_mode,old_complexity;uint16_t old_interval;screenWeatherPerfConfig(old_mode,old_complexity,old_interval);
+ screenSavedSettings["weather_performance"]["mode"]=mode;
+ screenSavedSettings["weather_performance"]["complexity"]=complexity;
+ screenSavedSettings["weather_performance"]["interval_ms"]=interval;
+ if(!screenSave()){
+  screenSavedSettings["weather_performance"]["mode"]=old_mode;
+  screenSavedSettings["weather_performance"]["complexity"]=old_complexity;
+  screenSavedSettings["weather_performance"]["interval_ms"]=old_interval;
+  return "storage_error";
+ }
+ screenWeatherPerf.dirty=true;screenWeatherPerf.retry_at=millis();
+ screenWeatherPerfPoll(millis());screenWeatherPerfGet(out);return "ok";
+}
+
 /* Weather resource transport. Explicit replacement uses begin offset=1;
  * MCU owns NOR range/ownership checks. No generic NOR write API. */
 static struct {
