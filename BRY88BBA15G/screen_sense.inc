@@ -76,19 +76,18 @@ static const char *screenWeatherPerfCommand(const String &action,JsonObjectConst
   screenWeatherPerfPoll(millis());screenWeatherPerfGet(out);return "ok";
  }
  if(action!="screen.weather.performance.set")return "unknown_action";
- if(!screenFields(params,"|mode||complexity||interval_ms|")||
+ if(params.size()!=3||
     !params["mode"].is<unsigned>()||!params["complexity"].is<unsigned>()||
     !params["interval_ms"].is<unsigned>())return "invalid_params";
  unsigned mode=params["mode"],complexity=params["complexity"],interval=params["interval_ms"];
  if(mode>1||complexity>2||interval<33||interval>100)return "invalid_params";
- uint8_t old_mode,old_complexity;uint16_t old_interval;screenWeatherPerfConfig(old_mode,old_complexity,old_interval);
+ DynamicJsonDocument previous(screenSavedSettings.capacity());
+ if(!previous.capacity()||!previous.set(screenSavedSettings))return "busy";
  screenSavedSettings["weather_performance"]["mode"]=mode;
  screenSavedSettings["weather_performance"]["complexity"]=complexity;
  screenSavedSettings["weather_performance"]["interval_ms"]=interval;
- if(!screenSave()){
-  screenSavedSettings["weather_performance"]["mode"]=old_mode;
-  screenSavedSettings["weather_performance"]["complexity"]=old_complexity;
-  screenSavedSettings["weather_performance"]["interval_ms"]=old_interval;
+ if(screenSavedSettings.overflowed()||!screenSave()){
+  screenSavedSettings.set(previous);
   return "storage_error";
  }
  screenWeatherPerf.dirty=true;screenWeatherPerf.retry_at=millis();

@@ -20,6 +20,18 @@ int main() {
   assert(!screenSettingsJsonMatches(expected.as<JsonVariantConst>(),
                                     actual.as<JsonVariantConst>()));
 
+  actual["no_disturb"]["state"] = true;
+  expected["weather_performance"]["interval_ms"] = 67;
+  StaticJsonDocument<512> legacy;
+  screenLegacySettingsCopy(legacy.to<JsonObject>(), expected.as<JsonObjectConst>());
+  assert(!legacy.containsKey("weather_performance"));
+  assert(screenLegacySettingsCount(expected.as<JsonObjectConst>()) == 2);
+  assert(screenLegacySettingsMatch(expected.as<JsonObjectConst>(), actual.as<JsonObjectConst>()));
+  actual["display"]["luminance"] = 99;
+  assert(!screenLegacySettingsMatch(expected.as<JsonObjectConst>(), actual.as<JsonObjectConst>()));
+  expected.clear();expected["weather_performance"]["interval_ms"] = 67;
+  assert(screenLegacySettingsCount(expected.as<JsonObjectConst>()) == 0);
+
   ScreenSettingsRestoreState state;
   assert(screenSettingsRestoreReady(state, 101, 100));
   screenSettingsRestoreBegin(state, 101, 100, 90);

@@ -151,6 +151,30 @@ static inline bool screenSettingsJsonMatches(JsonVariantConst expected,
   return false;
 }
 
+// ESP-owned settings travel over their own negotiated extension, never the
+// stock settings service or its legacy readback contract.
+static inline bool screenLegacySetting(const char *key) {
+  return strcmp(key, "weather_performance") != 0;
+}
+static inline size_t screenLegacySettingsCount(JsonObjectConst saved) {
+  size_t count = 0;
+  for (JsonPairConst pair : saved)
+    if (screenLegacySetting(pair.key().c_str())) ++count;
+  return count;
+}
+static inline void screenLegacySettingsCopy(JsonObject target, JsonObjectConst saved) {
+  for (JsonPairConst pair : saved)
+    if (screenLegacySetting(pair.key().c_str())) target[pair.key()] = pair.value();
+}
+static inline bool screenLegacySettingsMatch(JsonObjectConst saved, JsonObjectConst actual) {
+  for (JsonPairConst pair : saved) {
+    if (!screenLegacySetting(pair.key().c_str())) continue;
+    if (!actual.containsKey(pair.key()) ||
+        !screenSettingsJsonMatches(pair.value(), actual[pair.key()])) return false;
+  }
+  return true;
+}
+
 static inline const char *screenSettingsRestorePhaseName(
     ScreenSettingsRestorePhase phase) {
   switch (phase) {

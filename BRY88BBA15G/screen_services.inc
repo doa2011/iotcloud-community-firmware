@@ -341,8 +341,7 @@ static bool screenSettingsRestoreReadbackMatches() {
   JsonVariantConst actual = screenSnapshot["setting"];
   if (!actual.is<JsonObjectConst>())
     return false;
-  return screenSettingsJsonMatches(
-      screenSavedSettings.as<JsonVariantConst>(), actual);
+  return screenLegacySettingsMatch(screenSavedSettings.as<JsonObjectConst>(), actual.as<JsonObjectConst>());
 }
 static void screenRestoreSettings() {
   if (!screenBridge.extended || screenImage.active)
@@ -356,7 +355,7 @@ static void screenRestoreSettings() {
   }
   if (screenSettingsSession == session)
     return;
-  if (!screenSavedSettings.size()) {
+  if (!screenLegacySettingsCount(screenSavedSettings.as<JsonObjectConst>())) {
     screenSettingsRestoreState.phase = SCREEN_SETTINGS_RESTORE_CONFIRMED;
     screenSettingsSession = session;
     return;
@@ -415,7 +414,11 @@ static void screenRestoreSettings() {
     return;
   }
   doc["client_token"] = token;
-  doc["data"] = screenSavedSettings;
+  screenLegacySettingsCopy(doc.createNestedObject("data"), screenSavedSettings.as<JsonObjectConst>());
+  if (doc.overflowed()) {
+    screenSettingsRestoreTransportFailure(screenSettingsRestoreState, session, now, -5);
+    return;
+  }
   if (!screenDelivery(screenRoot() + "/mqtt/service/set", doc, 1)) {
     screenSettingsRestoreTransportFailure(screenSettingsRestoreState,
                                            session, now, -6);

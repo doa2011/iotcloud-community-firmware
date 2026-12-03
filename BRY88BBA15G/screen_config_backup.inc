@@ -49,6 +49,10 @@ static void screenConfigBackupRuntimeReset() {
   screenSettingsRestoreReset(screenSettingsRestoreState, screenBridge.session);
   screenSettingsRestoreToken = "";
   screenSchedule.started = false;
+  screenWeatherPerf.pending = false;
+  screenWeatherPerf.have = false;
+  screenWeatherPerf.dirty = true;
+  screenWeatherPerf.retry_at = millis();
   screenWeatherGeneration++;
   screenWeather = {};
   screenWeatherRetry = {};
