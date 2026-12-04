@@ -105,11 +105,25 @@ int main() {
   assert(scene_encode(original.get(),raw.data()));
   std::string layout=fixtureBase64(raw.data(),raw.size()),policy(632,'B'),appearance(940,'C');
   ScreenAlbumPolicy album=screenAlbumPolicyDefault();
-  StaticJsonDocument<256> albumWire;
+  StaticJsonDocument<JSON_OBJECT_SIZE(9)> albumWire;
   screenAlbumPolicyToJson(albumWire.to<JsonObject>(), album);
+  assert(!albumWire.overflowed() && albumWire.size()==9);
   ScreenAlbumPolicy decodedAlbum=screenAlbumPolicyDefault();
   assert(screenAlbumPolicyFromJson(albumWire.as<JsonVariantConst>(), decodedAlbum));
   assert(screenAlbumPolicyEqual(album, decodedAlbum));
+  album.transition=SCREEN_ALBUM_TRANSITION_CHECKERBOARD;
+  album.transition_ms=650;
+  screenAlbumPolicyToJson(albumWire.to<JsonObject>(), album);
+  assert(!albumWire.overflowed());
+  assert(screenAlbumPolicyFromJson(albumWire.as<JsonVariantConst>(), decodedAlbum));
+  assert(screenAlbumPolicyEqual(album, decodedAlbum));
+  albumWire.remove("transition");albumWire.remove("duration_ms");
+  assert(screenAlbumPolicyFromJson(albumWire.as<JsonVariantConst>(), decodedAlbum));
+  assert(decodedAlbum.transition==SCREEN_ALBUM_TRANSITION_CROSSFADE && decodedAlbum.transition_ms==300);
+  screenAlbumPolicyToJson(albumWire.to<JsonObject>(), album);
+  albumWire["duration_ms"]=1501;
+  assert(!screenAlbumPolicyFromJson(albumWire.as<JsonVariantConst>(), decodedAlbum));
+  screenAlbumPolicyToJson(albumWire.to<JsonObject>(), album);
   albumWire["brightness"] = 0;
   assert(!screenAlbumPolicyFromJson(albumWire.as<JsonVariantConst>(), decodedAlbum));
   screenAlbumPolicyToJson(albumWire.to<JsonObject>(), album);
@@ -173,6 +187,10 @@ int main() {
     assert(restored["album"]["exit_single"] == false);
     assert(restored["album"]["exit_double"] == true);
     assert(restored["album"]["exit_manual"] == true);
+    assert(restored["album"]["transition"] == "checkerboard");
+    assert(restored["album"]["duration_ms"] == 650);
+    assert(screenAlbumPolicyFromJson(restored["album"], decodedAlbum));
+    assert(screenAlbumPolicyEqual(album, decodedAlbum));
     assert(!restored.containsKey("font_data"));
     assert(!restored.containsKey("wallpaper_data"));
     // Exercise the device's single-pool composer at the actual payload size.
