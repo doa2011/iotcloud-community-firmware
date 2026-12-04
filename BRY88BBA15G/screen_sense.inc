@@ -77,7 +77,6 @@ static void screenWeatherPerfPoll(uint32_t now){
   screenWeatherPerf.state="queued";screenWeatherPerf.retry_at=now+500;
  }
 }
-}
 static const char *screenWeatherPerfCommand(const String &action,JsonObjectConst params,JsonObject out){
  if(action=="screen.weather.performance.get"){
   if(params.size())return "invalid_params";
