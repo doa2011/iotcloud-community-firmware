@@ -32,7 +32,8 @@ static struct {
   bool albumStatusKnown = false;
   size_t commandSize = 0;
   uint32_t configuredSession = 0, lastId = 0, restartRequest = 0;
-  uint32_t albumRateTarget = 0;
+  uint32_t albumRateTarget = 0; // Quiet-rate return after the album exits.
+  screen_album_rate_state albumRate = {};
   uint32_t albumId=0, albumEpoch=0, albumOwned[MEDIA_IMAGE_SLOTS]={};
   unsigned result = MEDIA_OFFLINE, lastOp = 0;
   const char *state = "unavailable", *requestState = "idle";
@@ -99,7 +100,9 @@ static bool screenMediaBaud(uint32_t rate) {
   return ok;
 }
 static void screenMediaFallback() {
-  bool retry = screenMedia.phase && screenMedia.automatic && screenMedia.mode;
+  const bool albumRetry = screenMedia.albumRate.negotiating;
+  bool retry = !albumRetry && screenMedia.phase &&
+               screenMedia.automatic && screenMedia.mode;
   screenMedia.failedPhase = screenMedia.phase;
   screenRelayStop();
   screenMediaBaud(115200);
@@ -108,7 +111,11 @@ static void screenMediaFallback() {
     screenMedia.baudLease = false;
     screenMediaTransportRelease();
   }
-  if (retry) {
+  if (albumRetry) {
+    // Retry the same speed three times after the initial attempt; only then
+    // step down to 460800, 230400 and finally the 115200 base link.
+    screenAlbumRateFailed(screenMedia.albumRate, millis());
+  } else if (retry) {
     screenMedia.autoIndex++;
     screenMedia.attempted = false;
   }
@@ -138,8 +145,17 @@ static void screenMediaSnapshot(const uint8_t *p, size_t n) {
     }
     screenMedia.albumStatusKnown = true;
     const bool albumActive = screenMedia.albumStatus[16] != 0;
-    if (wasAlbumActive != albumActive)
-      screenMedia.albumRateTarget = albumActive ? screenMedia.desired : 115200u;
+    if (wasAlbumActive != albumActive) {
+      if (albumActive) {
+        screenMedia.albumRateTarget = 0;
+        screenAlbumRateBegin(screenMedia.albumRate, millis());
+        // Dedicated album negotiation owns the rate selection while active.
+        screenMedia.attempted = true;
+      } else {
+        screenAlbumRateEnd(screenMedia.albumRate);
+        screenMedia.albumRateTarget = 115200u;
+      }
+    }
     screenMedia.albumId = media_u32(screenMedia.albumStatus + 4);
     n = sizeof(screenMedia.snapshot);
   }
@@ -239,6 +255,8 @@ static void screenMediaPacket(void *, unsigned channel, uint32_t session,
         screenMedia.baudLease = false;
         screenMediaTransportRelease();
       }
+      if (screenMedia.albumRate.negotiating)
+        screenAlbumRateSuccess(screenMedia.albumRate);
     }
     return;
   }
@@ -317,6 +335,8 @@ static bool screenMediaAnnounce(const String &arg) {
     memset(screenMedia.snapshot, 0, sizeof(screenMedia.snapshot));
     memset(screenMedia.albumStatus, 0, sizeof(screenMedia.albumStatus));
     screenMedia.albumStatusKnown = false;
+    screenMedia.albumRateTarget = 0;
+    screenAlbumRateEnd(screenMedia.albumRate);
     screenAlbumPolicyAppliedSession = 0;
     screenAlbumPolicyRetryAt = 0;
     if (screenMedia.pending) {
@@ -412,6 +432,12 @@ static void screenLinkGet(JsonObject out) {
   out["negotiation_phase"] = screenMedia.phase;
   out["last_failed_phase"] = screenMedia.failedPhase;
   out["state"] = screenMedia.state;
+  out["album_rate_ready"] = screenMedia.albumRate.ready &&
+      screenMedia.albumStatusKnown && screenMedia.albumStatus[16] != 0;
+  out["album_rate_target"] = screenMedia.albumRate.negotiating
+      ? screenMedia.albumRate.target : screenMedia.rate;
+  out["album_rate_attempts"] = screenMedia.albumRate.attempts;
+  out["album_rate_step"] = screenMedia.albumRate.index;
   out["session"] = screenMedia.session;
   out["crc_errors"] = screenMedia.parser.crc_errors;
   out["framing_errors"] = screenMedia.parser.framing_errors;
@@ -1109,21 +1135,24 @@ static void screenMediaPoll(uint32_t now) {
   }
   if (screenMedia.phase)
     return;
-  /* Album entry uses the configured fast link; after MCU timeout/exit, wait
-   * until the current HTTP batch has drained, then negotiate the quiet rate.
-   * This is a two-sided baud handshake, never a unilateral UART reconfigure. */
-  if (screenMedia.albumRateTarget &&
+  /* During a dedicated album session, negotiate 921600 first. Every
+   * candidate gets one initial attempt plus three retries before stepping
+   * down. The HA player waits for album_rate_ready before uploading frame 1. */
+  if (screenMedia.albumRate.negotiating &&
+      screenAlbumRateDue(screenMedia.albumRate, now) &&
       screenAlbumRateChangeAllowed(screenMedia.pending, screenJpegBusy.load()) &&
       screenMediaAvailable()) {
-    const uint32_t target = screenMedia.albumRateTarget;
+    const uint32_t target = screenMedia.albumRate.target;
     if (target == screenMedia.rate) {
-      screenMedia.albumRateTarget = 0;
+      // The 115200 fallback is already active; a valid PONG confirms it.
+      screenAlbumRateSuccess(screenMedia.albumRate);
       screenMedia.attempted = true;
     } else {
       if (!screenMediaTransportAcquire()) return;
       screenMedia.baudLease = true;
       uint8_t baud[5] = {MEDIA_BAUD};
       media_put32(baud + 1, target);
+      screenAlbumRateAttempt(screenMedia.albumRate);
       if (screenMediaWrite(MEDIA_LINK, 0, baud, sizeof(baud))) {
         screenMedia.target = target;
         screenMedia.attempted = true;
@@ -1131,11 +1160,34 @@ static void screenMediaPoll(uint32_t now) {
         screenMedia.deadline = now + 2200;
         screenMedia.ready = false;
         screenMedia.state = "negotiating";
+        return;
+      }
+      screenMediaFallback();
+      return;
+    }
+  }
+  /* Leaving album mode returns to the quiet base rate after transport drains. */
+  if (screenMedia.albumRateTarget &&
+      screenAlbumRateChangeAllowed(screenMedia.pending, screenJpegBusy.load()) &&
+      screenMediaAvailable()) {
+    const uint32_t target = screenMedia.albumRateTarget;
+    if (target == screenMedia.rate) {
+      screenMedia.albumRateTarget = 0;
+    } else {
+      if (!screenMediaTransportAcquire()) return;
+      screenMedia.baudLease = true;
+      uint8_t baud[5] = {MEDIA_BAUD};
+      media_put32(baud + 1, target);
+      if (screenMediaWrite(MEDIA_LINK, 0, baud, sizeof(baud))) {
+        screenMedia.target = target;
+        screenMedia.phase = 1;
+        screenMedia.deadline = now + 2200;
+        screenMedia.ready = false;
+        screenMedia.state = "negotiating";
         screenMedia.albumRateTarget = 0;
         return;
       }
-      screenMedia.baudLease = false;
-      screenMediaTransportRelease();
+      screenMediaFallback();
       return;
     }
   }
