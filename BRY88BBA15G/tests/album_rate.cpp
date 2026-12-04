@@ -7,6 +7,9 @@ int main() {
   assert(!screenAlbumRateChangeAllowed(true, false));
   assert(!screenAlbumRateChangeAllowed(false, true));
   assert(!screenAlbumRateChangeAllowed(true, true));
+  assert(screenMediaMayFallback(false, false));
+  assert(!screenMediaMayFallback(false, true));
+  assert(screenMediaMayFallback(true, true));
 
   screen_transport_gate gate;
   assert(!gate.busy());

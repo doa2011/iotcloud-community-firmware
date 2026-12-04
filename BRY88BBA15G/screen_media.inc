@@ -1090,6 +1090,9 @@ static void screenMediaPoll(uint32_t now) {
   if ((screenMedia.phase && (int32_t)(now - screenMedia.deadline) >= 0) ||
       (screenMedia.rate != 115200 &&
        uint32_t(now - screenMedia.seen) > 10000)) {
+    if (!screenMediaMayFallback(screenMedia.baudLease,
+                                screenMediaTransportGate.busy()))
+      return;
     screenMediaFallback();
     return;
   }
