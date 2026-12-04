@@ -1,0 +1,98 @@
+name: Temporary verified G3 ESP32 export and signing
+run-name: Temporary G3 ESP32 export for album transitions
+on:
+  push:
+    branches: [temp/g3-album-ota-export-20261204]
+    paths: [.github/workflows/g3-temporary-export.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: g3-temp-export-esp32
+  cancel-in-progress: false
+jobs:
+  export:
+    if: github.repository == 'doa2011/iotcloud-community-firmware' && github.ref == 'refs/heads/temp/g3-album-ota-export-20261204'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact successful ESP32 CI, frontend, and MCU locks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_BRANCH: feature/g3-album-transitions-20261204
+          SOURCE_COMMIT: 77caa5ba82e3455189c7e5fac6efb5b05a052a36
+          SOURCE_RUN_ID: '47318097859'
+          MCU_COMMIT: 5a0df9fedf80001d6391167939b38ae0131123d4
+          FRONTEND_COMMIT: 766cb19d3d8d5bdeb0a2031c5cd8877ca7f5234c
+          FRONTEND_SHA256: 34e8c06db475cb843515ca73cb15458068a33b56630f2cf1148223d69675af71
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, re, subprocess, urllib.parse
+          repo=os.environ["GITHUB_REPOSITORY"]
+          def api(path):
+              return json.loads(subprocess.check_output(["gh","api",f"repos/{repo}/{path}"]))
+          def source(path):
+              return base64.b64decode(api(f"contents/{path}?ref={os.environ['SOURCE_COMMIT']}")["content"])
+          sha=os.environ["SOURCE_COMMIT"]; branch=os.environ["SOURCE_BRANCH"]; rid=os.environ["SOURCE_RUN_ID"]
+          assert re.fullmatch(r"[0-9a-f]{40}",sha) and rid.isdecimal()
+          assert branch=="feature/g3-album-transitions-20261204"
+          assert api("branches/"+urllib.parse.quote(branch,safe=""))["commit"]["sha"]==sha
+          run=api("actions/runs/"+rid)
+          assert run["head_sha"]==sha and run["head_branch"]==branch
+          assert run["head_repository"]["full_name"]==repo and run["event"]=="push"
+          assert run["status"]=="completed" and run["conclusion"]=="success"
+          assert run["path"].split("@")[0]==".github/workflows/build.yml"
+          artifacts=api(f"actions/runs/{rid}/artifacts")["artifacts"]
+          assert len([a for a in artifacts if a["name"]=="daikin-g3-firmware" and not a["expired"]])==1
+          lock=json.loads(source("screen-source.lock.json"))
+          frontend=json.loads(source("frontend.lock.json"))
+          assert lock["repository"]=="doa2011/iotcloud-bry88bba15g-screenmcu" and lock["commit"]==os.environ["MCU_COMMIT"]
+          assert frontend["repository"]=="doa2011/iotcloud-community-frontend"
+          assert frontend["commit"]==os.environ["FRONTEND_COMMIT"] and frontend["sha256"]==os.environ["FRONTEND_SHA256"]
+          print("Exact ESP32 CI artifact, MCU v7 source lock, and frontend release lock verified.")
+          PY
+      - name: Export immutable manual-only ESP32 artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPORT_KIND: esp32
+          EXPORT_BRANCH: feature/g3-album-transitions-20261204
+          EXPORT_WORKFLOW: build.yml
+          EXPORT_ARTIFACT: daikin-g3-firmware
+          SOURCE_RUN_ID: '47318097859'
+          EXPORT_MANUAL_ONLY: "true"
+        run: python3 tools/g3_dev_export.py
+  sign:
+    needs: export
+    runs-on: ubuntu-latest
+    environment: g3-dev-signing
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: doa2011/g3-ota
+          ref: 72e58836f89fe9dd9e2cedbf6fe90adf16f05364
+          path: g3-ota-signer
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r g3-ota-signer/requirements-signing.txt
+      - name: Sign exact CI-verified ESP32 and MCU pair
+        env:
+          GH_TOKEN: ${{ github.token }}
+          G3_RELEASE_PRIVATE_KEY: ${{ secrets.G3_RELEASE_PRIVATE_KEY }}
+          SOURCE_BRANCH: feature/g3-album-transitions-20261204
+          SOURCE_COMMIT: 77caa5ba82e3455189c7e5fac6efb5b05a052a36
+          MCU_COMMIT: 5a0df9fedf80001d6391167939b38ae0131123d4
+        run: |
+          set -euo pipefail
+          test -n "$G3_RELEASE_PRIVATE_KEY"
+          python g3-ota-signer/scripts/sign_dev_local.py --key-env G3_RELEASE_PRIVATE_KEY --branch "$SOURCE_BRANCH" --esp-commit "$SOURCE_COMMIT" --mcu-commit "$MCU_COMMIT"
