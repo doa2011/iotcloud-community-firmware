@@ -3,8 +3,8 @@
  * The MCU keeps only runtime telemetry; ESP32 replays config on each link session. */
 static struct {
  uint32_t request=0,session=0,deadline=0,retry_at=0,at=0;
- uint32_t draw_calls=0,draw_total_us=0,draw_max_us=0,draw_pixels=0;
- uint16_t effective_interval_ms=0;
+ uint32_t draw_calls=0,draw_total_us=0,draw_max_us=0,draw_pixels=0,frames=0;
+ uint16_t effective_interval_ms=0,actual_fps_x10=0;uint8_t active_particles=0;
  uint8_t code=0;
  bool pending=false,have=false,dirty=true;
  const char *state="idle";
@@ -27,6 +27,9 @@ static void screenWeatherPerfGet(JsonObject out){
  out["draw_total_us"]=available?screenWeatherPerf.draw_total_us:0;
  out["draw_max_us"]=available?screenWeatherPerf.draw_max_us:0;
  out["draw_pixels"]=available?screenWeatherPerf.draw_pixels:0;
+ out["actual_fps_x10"]=available?screenWeatherPerf.actual_fps_x10:0;
+ out["active_particles"]=available?screenWeatherPerf.active_particles:0;
+ out["frames"]=available?screenWeatherPerf.frames:0;
 }
 static bool screenWeatherPerfSend(unsigned op){
  if(!(screenBridge.capabilities&SCREEN_CAP_WEATHER_PERFORMANCE))return false;
@@ -49,6 +52,7 @@ static void screenWeatherPerfReceive(const uint8_t *p,size_t n){
  screenWeatherPerf.effective_interval_ms=(uint16_t)(p[7]|(uint16_t)p[8]<<8);
  screenWeatherPerf.draw_calls=scene_u32(p+16);screenWeatherPerf.draw_total_us=scene_u32(p+20);
  screenWeatherPerf.draw_max_us=scene_u32(p+24);screenWeatherPerf.draw_pixels=scene_u32(p+28);
+ screenWeatherPerf.actual_fps_x10=(uint16_t)(p[32]|(uint16_t)p[33]<<8);screenWeatherPerf.active_particles=p[34];screenWeatherPerf.frames=scene_u32(p+36);
  invalidateBusinessStatusCache();
 }
 static void screenWeatherPerfPoll(uint32_t now){
@@ -62,13 +66,17 @@ static void screenWeatherPerfPoll(uint32_t now){
   screenWeatherPerf.pending=false;screenWeatherPerf.dirty=true;screenWeatherPerf.retry_at=now+1000;
   screenWeatherPerf.state="timeout";invalidateBusinessStatusCache();
  }
- if(!screenWeatherPerf.dirty||screenWeatherPerf.pending||
+ bool refresh_due=screenWeatherPerf.dirty||
+    (screenWeatherPerf.have&&(uint32_t)(now-screenWeatherPerf.at)>=1000u);
+ if(!refresh_due||screenWeatherPerf.pending||
     (int32_t)(now-screenWeatherPerf.retry_at)<0||screenSenseBusy()||
     screenFontBusy()||screenWallpaper.active||screenWallpaper.pending||
     screenOtaPowerLeaseActive()||screenRecovering||screenUploadBusy)return;
- if(!screenWeatherPerfSend(SCREEN_WEATHER_PERFORMANCE_SET)){
+ unsigned op=screenWeatherPerf.dirty?SCREEN_WEATHER_PERFORMANCE_SET:SCREEN_WEATHER_PERFORMANCE_GET;
+ if(!screenWeatherPerfSend(op)){
   screenWeatherPerf.state="queued";screenWeatherPerf.retry_at=now+500;
  }
+}
 }
 static const char *screenWeatherPerfCommand(const String &action,JsonObjectConst params,JsonObject out){
  if(action=="screen.weather.performance.get"){
