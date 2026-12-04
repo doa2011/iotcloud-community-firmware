@@ -5,8 +5,9 @@ static struct {
  uint32_t request=0,session=0,deadline=0,retry_at=0,at=0;
  uint32_t draw_calls=0,draw_total_us=0,draw_max_us=0,draw_pixels=0,frames=0;
  uint16_t effective_interval_ms=0,actual_fps_x10=0;uint8_t active_particles=0;
- uint8_t code=0;
- bool pending=false,have=false,dirty=true;
+ uint8_t code=0,applied_mode=SCREEN_WEATHER_PERFORMANCE_AUTO,applied_complexity=SCREEN_WEATHER_COMPLEXITY_BALANCED;
+ uint16_t applied_interval_ms=50;
+ bool pending=false,have=false,dirty=true,applied=false;
  const char *state="idle";
 } screenWeatherPerf;
 static void screenWeatherPerfConfig(uint8_t &mode,uint8_t &complexity,uint16_t &interval){
@@ -22,6 +23,10 @@ static void screenWeatherPerfGet(JsonObject out){
  out["supported"]=supported;out["available"]=available;out["state"]=supported?screenWeatherPerf.state:"unsupported";
  out["session"]=screenWeatherPerf.session;out["request"]=screenWeatherPerf.request;
  out["mode"]=mode;out["complexity"]=complexity;out["interval_ms"]=interval;
+ out["applied"]=available&&screenWeatherPerf.applied;
+ out["mcu_mode"]=available?screenWeatherPerf.applied_mode:0;
+ out["mcu_complexity"]=available?screenWeatherPerf.applied_complexity:0;
+ out["mcu_interval_ms"]=available?screenWeatherPerf.applied_interval_ms:0;
  out["effective_interval_ms"]=available?screenWeatherPerf.effective_interval_ms:0;
  out["draw_calls"]=available?screenWeatherPerf.draw_calls:0;
  out["draw_total_us"]=available?screenWeatherPerf.draw_total_us:0;
@@ -41,6 +46,7 @@ static bool screenWeatherPerfSend(unsigned op){
  if(!bry_bridge_send(&screenBridge,p,sizeof(p),SCREEN_CAP_WEATHER_PERFORMANCE))return false;
  screenWeatherPerf.session=screenBridge.session;screenWeatherPerf.pending=true;
  screenWeatherPerf.deadline=millis()+5000;screenWeatherPerf.state="pending";screenWeatherPerf.dirty=false;
+ if(op==SCREEN_WEATHER_PERFORMANCE_SET)screenWeatherPerf.applied=false;
  return true;
 }
 static void screenWeatherPerfReceive(const uint8_t *p,size_t n){
@@ -48,8 +54,26 @@ static void screenWeatherPerfReceive(const uint8_t *p,size_t n){
     p[1]!=1||p[2]>1||!screenWeatherPerf.pending||
     scene_u32(p+12)!=screenWeatherPerf.request||screenWeatherPerf.session!=screenBridge.session)return;
  screenWeatherPerf.pending=false;screenWeatherPerf.have=true;screenWeatherPerf.at=millis();
- screenWeatherPerf.code=p[2];screenWeatherPerf.state=p[2]?"mcu_rejected":"complete";
+ screenWeatherPerf.code=p[2];
+ screenWeatherPerf.applied_mode=p[3];screenWeatherPerf.applied_complexity=p[4];
+ screenWeatherPerf.applied_interval_ms=(uint16_t)(p[5]|(uint16_t)p[6]<<8);
  screenWeatherPerf.effective_interval_ms=(uint16_t)(p[7]|(uint16_t)p[8]<<8);
+ uint8_t wanted_mode,wanted_complexity;uint16_t wanted_interval;
+ screenWeatherPerfConfig(wanted_mode,wanted_complexity,wanted_interval);
+ bool matches=screenWeatherPerf.applied_mode==wanted_mode&&
+              screenWeatherPerf.applied_complexity==wanted_complexity&&
+              screenWeatherPerf.applied_interval_ms==wanted_interval;
+ if(p[2]){
+  screenWeatherPerf.state="mcu_rejected";screenWeatherPerf.applied=false;screenWeatherPerf.dirty=false;
+ }else if(matches){
+  screenWeatherPerf.state="complete";screenWeatherPerf.applied=true;screenWeatherPerf.dirty=false;
+ }else{
+  /* An older in-flight SET/GET may finish after the user changes settings.
+   * Its ACK must not clear the newer desired configuration. Retry the latest
+   * persisted values once this stale request has been retired. */
+  screenWeatherPerf.state="syncing";screenWeatherPerf.applied=false;
+  screenWeatherPerf.dirty=true;screenWeatherPerf.retry_at=millis()+100;
+ }
  screenWeatherPerf.draw_calls=scene_u32(p+16);screenWeatherPerf.draw_total_us=scene_u32(p+20);
  screenWeatherPerf.draw_max_us=scene_u32(p+24);screenWeatherPerf.draw_pixels=scene_u32(p+28);
  screenWeatherPerf.actual_fps_x10=(uint16_t)(p[32]|(uint16_t)p[33]<<8);screenWeatherPerf.active_particles=p[34];screenWeatherPerf.frames=scene_u32(p+36);
@@ -58,12 +82,12 @@ static void screenWeatherPerfReceive(const uint8_t *p,size_t n){
 static void screenWeatherPerfPoll(uint32_t now){
  if(screenWeatherPerf.session!=screenBridge.session){
   screenWeatherPerf.session=screenBridge.session;screenWeatherPerf.pending=false;
-  screenWeatherPerf.have=false;screenWeatherPerf.dirty=true;screenWeatherPerf.retry_at=now;
+  screenWeatherPerf.have=false;screenWeatherPerf.applied=false;screenWeatherPerf.dirty=true;screenWeatherPerf.retry_at=now;
   screenWeatherPerf.state="syncing";
  }
  if(!(screenBridge.capabilities&SCREEN_CAP_WEATHER_PERFORMANCE)){screenWeatherPerf.state="unsupported";return;}
  if(screenWeatherPerf.pending&&(int32_t)(now-screenWeatherPerf.deadline)>=0){
-  screenWeatherPerf.pending=false;screenWeatherPerf.dirty=true;screenWeatherPerf.retry_at=now+1000;
+  screenWeatherPerf.pending=false;screenWeatherPerf.applied=false;screenWeatherPerf.dirty=true;screenWeatherPerf.retry_at=now+1000;
   screenWeatherPerf.state="timeout";invalidateBusinessStatusCache();
  }
  bool refresh_due=screenWeatherPerf.dirty||
@@ -97,7 +121,8 @@ static const char *screenWeatherPerfCommand(const String &action,JsonObjectConst
   screenSavedSettings.set(previous);
   return "storage_error";
  }
- screenWeatherPerf.dirty=true;screenWeatherPerf.retry_at=millis();
+ screenWeatherPerf.applied=false;screenWeatherPerf.dirty=true;
+ screenWeatherPerf.state="syncing";screenWeatherPerf.retry_at=millis();
  screenWeatherPerfPoll(millis());screenWeatherPerfGet(out);return "ok";
 }
 
