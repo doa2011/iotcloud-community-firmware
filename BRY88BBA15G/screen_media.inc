@@ -1117,6 +1117,8 @@ static void screenMediaPoll(uint32_t now) {
       screenMedia.albumRateTarget = 0;
       screenMedia.attempted = true;
     } else {
+      if (!screenMediaTransportAcquire()) return;
+      screenMedia.baudLease = true;
       uint8_t baud[5] = {MEDIA_BAUD};
       media_put32(baud + 1, target);
       if (screenMediaWrite(MEDIA_LINK, 0, baud, sizeof(baud))) {
@@ -1129,6 +1131,9 @@ static void screenMediaPoll(uint32_t now) {
         screenMedia.albumRateTarget = 0;
         return;
       }
+      screenMedia.baudLease = false;
+      screenMediaTransportRelease();
+      return;
     }
   }
   if (screenMedia.mode && !screenMedia.attempted &&
@@ -1144,7 +1149,6 @@ static void screenMediaPoll(uint32_t now) {
       target = rates[screenMedia.autoIndex < 4 ? screenMedia.autoIndex : 3];
     }
     screenMedia.target = target;
-    screenMedia.attempted = true;
     if (target != screenMedia.rate) {
       if (!screenMediaTransportAcquire()) return;
       screenMedia.baudLease = true;
@@ -1155,12 +1159,14 @@ static void screenMediaPoll(uint32_t now) {
         screenMediaTransportRelease();
         return;
       }
+      screenMedia.attempted = true;
       screenMedia.phase = 1;
       screenMedia.deadline = now + 2200;
       screenMedia.ready = false;
       screenMedia.state = "negotiating";
       return;
     }
+    screenMedia.attempted = true;
   }
   if (now - screenMedia.ping >= 2000) {
     uint8_t p[6] = {MEDIA_PING,0,0,0,0,1};
