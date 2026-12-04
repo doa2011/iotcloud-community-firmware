@@ -25,7 +25,7 @@
     "protocol/display_diag.h": "3528e75108e691b6d243c2087fc7e9c4dea80b835d01883675dad7491f167bef",
     "protocol/page_control.h": "dcf0c15f7a9addc63513d1b57714f215deb51101529a8659ed28fee2126d92dc",
     "protocol/media_wire.c": "5717c89acee252538b39b61a6096ac5a01e4e6a93893b6f2877d9d73b21ce559",
-    "protocol/media_wire.h": "58449c5c24c2a9ae2d611ea382807f24c280b6e2fb1260054cc941d31f3c47f9"
+    "protocol/media_wire.h": "71c8840616f36bfa1932fa43972dccb38289d65ca3278b2b574048a2041d37b9"
   },
   "source_paths": {
     "protocol/screen_link.c": "protocol/screen_link.c",
@@ -55,7 +55,7 @@
   "commit": "b4a9b74af16af83a035561e506e0b0b0464bb21c",
   "album_extension": {
     "repository": "doa2011/iotcloud-bry88bba15g-screenmcu",
-    "commit": "f9b09a71b7906c5e010c11ce54848668df62193e",
+    "commit": "5a0df9fedf80001d6391167939b38ae0131123d4",
     "files": [
       "protocol/media_wire.h",
       "protocol/scene.c",
