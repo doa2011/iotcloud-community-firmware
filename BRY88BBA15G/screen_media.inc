@@ -1099,6 +1099,7 @@ static void screenMediaPoll(uint32_t now) {
     const uint32_t target = screenMedia.albumRateTarget;
     if (target == screenMedia.rate) {
       screenMedia.albumRateTarget = 0;
+      screenMedia.attempted = true;
     } else {
       uint8_t baud[5] = {MEDIA_BAUD};
       media_put32(baud + 1, target);
