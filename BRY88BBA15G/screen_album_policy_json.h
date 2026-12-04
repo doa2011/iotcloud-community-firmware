@@ -32,8 +32,10 @@ static inline bool screenAlbumPolicyFromJson(JsonVariantConst value,
   next.external_minutes = static_cast<uint16_t>(external);
   next.battery_minutes = static_cast<uint16_t>(battery);
   if(extended) {
+    unsigned duration=o["duration_ms"].as<unsigned>();
+    if(duration<100 || duration>1500)return false;
     next.transition = screenAlbumTransitionId(o["transition"].as<const char *>());
-    next.transition_ms = static_cast<uint16_t>(o["duration_ms"].as<unsigned>());
+    next.transition_ms = static_cast<uint16_t>(duration);
   }
   if (!screenAlbumPolicyValid(next)) return false;
   out = next;
