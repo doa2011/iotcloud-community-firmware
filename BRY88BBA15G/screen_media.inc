@@ -1,5 +1,6 @@
 /* Transient media owner; all UART access remains in the application loop. */
 #include "screen_uart_handoff.h"
+#include "screen_album_rate.h"
 extern "C" {
 #include "protocol/media_wire.h"
 }
@@ -1092,8 +1093,9 @@ static void screenMediaPoll(uint32_t now) {
   /* Album entry uses the configured fast link; after MCU timeout/exit, wait
    * until the current HTTP batch has drained, then negotiate the quiet rate.
    * This is a two-sided baud handshake, never a unilateral UART reconfigure. */
-  if (screenMedia.albumRateTarget && !screenMedia.pending &&
-      !screenJpegBusy.load() && screenMediaAvailable()) {
+  if (screenMedia.albumRateTarget &&
+      screenAlbumRateChangeAllowed(screenMedia.pending, screenJpegBusy.load()) &&
+      screenMediaAvailable()) {
     const uint32_t target = screenMedia.albumRateTarget;
     if (target == screenMedia.rate) {
       screenMedia.albumRateTarget = 0;
@@ -1102,6 +1104,7 @@ static void screenMediaPoll(uint32_t now) {
       media_put32(baud + 1, target);
       if (screenMediaWrite(MEDIA_LINK, 0, baud, sizeof(baud))) {
         screenMedia.target = target;
+        screenMedia.attempted = true;
         screenMedia.phase = 1;
         screenMedia.deadline = now + 2200;
         screenMedia.ready = false;
@@ -1113,7 +1116,8 @@ static void screenMediaPoll(uint32_t now) {
   }
   if (screenMedia.mode && !screenMedia.attempted &&
       (!screenMedia.deadline || (int32_t)(now - screenMedia.deadline) >= 0) &&
-      !screenImage.active) {
+      !screenImage.active &&
+      screenAlbumRateChangeAllowed(screenMedia.pending, screenJpegBusy.load())) {
     uint32_t target = screenMedia.desired;
     if (screenMedia.automatic) {
       static const unsigned rates[] = {921600, 460800, 230400, 115200};

@@ -178,6 +178,11 @@ target_link_libraries(test_jpeg_upload PRIVATE bry_bridge)
 target_compile_features(test_jpeg_upload PRIVATE cxx_std_11)
 target_compile_options(test_jpeg_upload PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 add_test(NAME jpeg_upload COMMAND test_jpeg_upload)
+add_executable(test_album_rate tests/album_rate.cpp)
+target_include_directories(test_album_rate PRIVATE .)
+target_compile_features(test_album_rate PRIVATE cxx_std_11)
+target_compile_options(test_album_rate PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME album_rate COMMAND test_album_rate)
 
 add_test(NAME sense_preflight COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sense_preflight.py)
 
