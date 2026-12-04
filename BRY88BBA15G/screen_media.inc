@@ -1,6 +1,10 @@
 /* Transient media owner; all UART access remains in the application loop. */
 #include "screen_uart_handoff.h"
 #include "screen_album_rate.h"
+#include "screen_transport_gate.h"
+static screen_transport_gate screenMediaTransportGate;
+static bool screenMediaTransportAcquire() { return screenMediaTransportGate.acquire(); }
+static void screenMediaTransportRelease() { screenMediaTransportGate.release(); }
 extern "C" {
 #include "protocol/media_wire.h"
 }
@@ -20,7 +24,7 @@ static struct {
   unsigned mode = 0, phase = 0, failedPhase = 0, attempts = 0, autoIndex = 0;
   bool automatic = false, ready = false, attempted = false, pending = false;
   esp_pm_lock_handle_t apb = nullptr, sleep = nullptr;
-  bool locked = false;
+  bool locked = false, baudLease = false;
   uint8_t command[MEDIA_PACKET_MAX] = {},
           snapshot[MEDIA_STATUS_BYTES + MEDIA_STREAM_STATUS_BYTES + MEDIA_DECODER_DETAIL_BYTES] = {},
           streamConfig[519] = {};
@@ -96,6 +100,10 @@ static bool screenMediaBaud(uint32_t rate) {
 }
 static void screenMediaFallback() {
   bool retry = screenMedia.phase && screenMedia.automatic && screenMedia.mode;
+  if (screenMedia.baudLease) {
+    screenMedia.baudLease = false;
+    screenMediaTransportRelease();
+  }
   screenMedia.failedPhase = screenMedia.phase;
   screenRelayStop();
   screenMediaBaud(115200);
@@ -227,6 +235,10 @@ static void screenMediaPacket(void *, unsigned channel, uint32_t session,
       screenMedia.ready = true;
       screenMedia.state = "ready";
       screenMedia.seen = millis();
+      if (screenMedia.baudLease) {
+        screenMedia.baudLease = false;
+        screenMediaTransportRelease();
+      }
     }
     return;
   }
@@ -288,6 +300,10 @@ static bool screenMediaAnnounce(const String &arg) {
       !media_rate_valid(rate))
     return true;
   if (screenMedia.session != session) {
+    if (screenMedia.baudLease) {
+      screenMedia.baudLease = false;
+      screenMediaTransportRelease();
+    }
     screenRelayStop();
     screenMedia.session = session;
     screenMedia.albumId=0;memset(screenMedia.albumOwned,0,sizeof(screenMedia.albumOwned));
@@ -1130,9 +1146,15 @@ static void screenMediaPoll(uint32_t now) {
     screenMedia.target = target;
     screenMedia.attempted = true;
     if (target != screenMedia.rate) {
+      if (!screenMediaTransportAcquire()) return;
+      screenMedia.baudLease = true;
       uint8_t p[5] = {MEDIA_BAUD};
       media_put32(p + 1, target);
-      screenMediaWrite(MEDIA_LINK, 0, p, sizeof(p));
+      if (!screenMediaWrite(MEDIA_LINK, 0, p, sizeof(p))) {
+        screenMedia.baudLease = false;
+        screenMediaTransportRelease();
+        return;
+      }
       screenMedia.phase = 1;
       screenMedia.deadline = now + 2200;
       screenMedia.ready = false;
