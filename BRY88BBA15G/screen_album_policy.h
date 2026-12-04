@@ -1,5 +1,6 @@
 #pragma once
-#include <stdint.h>\n#include <string.h>
+#include <stdint.h>
+#include <string.h>
 
 /* ESP32-persisted mirror of the MCU's dedicated album policy. Keep this
  * compact, trivially-copyable so full-config rollback can exchange it safely. */
@@ -39,12 +40,14 @@ static inline ScreenAlbumPolicy screenAlbumPolicyDefault() {
 static inline bool screenAlbumPolicyValid(const ScreenAlbumPolicy &p) {
   return p.brightness >= 1 && p.brightness <= 100 &&
          p.external_minutes <= 1440 && p.battery_minutes <= 1440 &&
-         !(p.exit_mask & ~7u) && p.transition <= SCREEN_ALBUM_TRANSITION_RANDOM &&\n         p.transition_ms >= 100 && p.transition_ms <= 1500;
+         !(p.exit_mask & ~7u) && p.transition <= SCREEN_ALBUM_TRANSITION_RANDOM &&
+         p.transition_ms >= 100 && p.transition_ms <= 1500;
 }
 static inline bool screenAlbumPolicyEqual(const ScreenAlbumPolicy &a,
                                           const ScreenAlbumPolicy &b) {
   return a.above_schedule == b.above_schedule &&
          a.brightness == b.brightness && a.exit_mask == b.exit_mask &&
          a.external_minutes == b.external_minutes &&
-         a.battery_minutes == b.battery_minutes &&\n         a.transition == b.transition && a.transition_ms == b.transition_ms;
+         a.battery_minutes == b.battery_minutes &&
+         a.transition == b.transition && a.transition_ms == b.transition_ms;
 }
