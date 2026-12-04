@@ -100,14 +100,14 @@ static bool screenMediaBaud(uint32_t rate) {
 }
 static void screenMediaFallback() {
   bool retry = screenMedia.phase && screenMedia.automatic && screenMedia.mode;
-  if (screenMedia.baudLease) {
-    screenMedia.baudLease = false;
-    screenMediaTransportRelease();
-  }
   screenMedia.failedPhase = screenMedia.phase;
   screenRelayStop();
   screenMediaBaud(115200);
   screenMedia.phase = 0;
+  if (screenMedia.baudLease) {
+    screenMedia.baudLease = false;
+    screenMediaTransportRelease();
+  }
   if (retry) {
     screenMedia.autoIndex++;
     screenMedia.attempted = false;
