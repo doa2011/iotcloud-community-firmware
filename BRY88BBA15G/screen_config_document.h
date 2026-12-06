@@ -19,7 +19,7 @@ static size_t screenConfigCapacity(const JsonDocument &weather,
                                    const JsonDocument &settings,
                                    const reminder_schedule &schedule,
                                    const reminder_notice *notices) {
-  size_t capacity = JSON_OBJECT_SIZE(12) + JSON_OBJECT_SIZE(7) +
+  size_t capacity = JSON_OBJECT_SIZE(12) + JSON_OBJECT_SIZE(9) +
                     weather.memoryUsage() + settings.memoryUsage();
   for (const auto &r : schedule.rules)
     if (r.id)

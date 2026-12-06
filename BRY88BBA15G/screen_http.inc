@@ -224,9 +224,16 @@ static esp_err_t screenJpegHandler(httpd_req_t *req) {
     return jsonResponse(req,"415 Unsupported Media Type","{\"code\":\"invalid_params\"}");
   if(req->content_len<=16||req->content_len>16u+MEDIA_JPEG_MAX)
     return jsonResponse(req,"400 Bad Request","{\"code\":\"invalid_params\"}");
-  if(webPending||!webDone||otaActive||screenMediaOtaPreparing.load()||screenJpegBusy.exchange(true))
+  if(webPending||!webDone||otaActive||screenMediaOtaPreparing.load()||
+     !screenMediaTransportAcquire())
     return jsonResponse(req,"503 Service Unavailable","{\"code\":\"busy\"}");
-  struct Release { ~Release(){screenJpegBusy.store(false);} } release;
+  if(screenJpegBusy.exchange(true)) {
+    screenMediaTransportRelease();
+    return jsonResponse(req,"503 Service Unavailable","{\"code\":\"busy\"}");
+  }
+  struct Release {
+    ~Release(){screenJpegBusy.store(false);screenMediaTransportRelease();}
+  } release;
   const bool batch=!strcmp(req->uri,"/api/v1/screen/media/jpeg/batch");
   uint8_t header[24];
   size_t headerSize=batch?24:16;

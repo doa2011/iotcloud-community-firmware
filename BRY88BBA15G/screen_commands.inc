@@ -33,6 +33,7 @@ static __attribute__((noinline)) const char *screenLegacyServicesCommand(
     screenAppearanceGet(data,true);return "ok";
   }
   if(action=="screen.appearance.set")return screenAppearanceSet(params,data);
+  if(action.startsWith("screen.weather.performance."))return screenWeatherPerfCommand(action,params,data);
   if(action.startsWith("screen.sense."))return screenSenseCommand(action,params,data);
   if(action.startsWith("screen.font."))return screenFontCommand(action,params,data);
   if(action.startsWith("screen.wallpaper."))return screenWallpaperCommand(action,params,data);

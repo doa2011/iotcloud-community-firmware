@@ -24,7 +24,7 @@ if(SCREEN_MCU_SOURCE)
   ${SCREEN_MCU_SOURCE}/src/media.c ${SCREEN_MCU_SOURCE}/src/album_mode.c
   ${SCREEN_MCU_SOURCE}/src/jpeg_image.c ${SCREEN_MCU_SOURCE}/src/stream.c
   ${SCREEN_MCU_SOURCE}/src/mjpeg.c ${SCREEN_MCU_SOURCE}/src/crypto/md5.c)
- target_sources(test_screen_link PRIVATE ${SCREEN_MCU_SOURCE}/src/module_control.c ${SCREEN_MCU_SOURCE}/src/wallpaper.c ${SCREEN_MCU_SOURCE}/src/font_bank.c ${SCREEN_MCU_SOURCE}/src/resources.c ${SCREEN_MCU_SOURCE}/src/sense_assets.c)
+ target_sources(test_screen_link PRIVATE ${SCREEN_MCU_SOURCE}/src/module_control.c ${SCREEN_MCU_SOURCE}/src/wallpaper.c ${SCREEN_MCU_SOURCE}/src/font_bank.c ${SCREEN_MCU_SOURCE}/src/resources.c ${SCREEN_MCU_SOURCE}/src/sense_assets.c ${SCREEN_MCU_SOURCE}/src/sense_animation.c)
  target_include_directories(test_screen_link PRIVATE . protocol
   ${SCREEN_MCU_SOURCE}/include ${SCREEN_MCU_SOURCE}/protocol ${SCREEN_MCU_SOURCE}/simulator)
  target_link_libraries(test_screen_link PRIVATE bry_bridge m)
@@ -178,6 +178,11 @@ target_link_libraries(test_jpeg_upload PRIVATE bry_bridge)
 target_compile_features(test_jpeg_upload PRIVATE cxx_std_11)
 target_compile_options(test_jpeg_upload PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 add_test(NAME jpeg_upload COMMAND test_jpeg_upload)
+add_executable(test_album_rate tests/album_rate.cpp)
+target_include_directories(test_album_rate PRIVATE .)
+target_compile_features(test_album_rate PRIVATE cxx_std_11)
+target_compile_options(test_album_rate PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME album_rate COMMAND test_album_rate)
 
 add_test(NAME sense_preflight COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sense_preflight.py)
 

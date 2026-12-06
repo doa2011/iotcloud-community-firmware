@@ -1,5 +1,10 @@
 /* Transient media owner; all UART access remains in the application loop. */
 #include "screen_uart_handoff.h"
+#include "screen_album_rate.h"
+#include "screen_transport_gate.h"
+static screen_transport_gate screenMediaTransportGate;
+static bool screenMediaTransportAcquire() { return screenMediaTransportGate.acquire(); }
+static void screenMediaTransportRelease() { screenMediaTransportGate.release(); }
 extern "C" {
 #include "protocol/media_wire.h"
 }
@@ -19,7 +24,7 @@ static struct {
   unsigned mode = 0, phase = 0, failedPhase = 0, attempts = 0, autoIndex = 0;
   bool automatic = false, ready = false, attempted = false, pending = false;
   esp_pm_lock_handle_t apb = nullptr, sleep = nullptr;
-  bool locked = false;
+  bool locked = false, baudLease = false;
   uint8_t command[MEDIA_PACKET_MAX] = {},
           snapshot[MEDIA_STATUS_BYTES + MEDIA_STREAM_STATUS_BYTES + MEDIA_DECODER_DETAIL_BYTES] = {},
           streamConfig[519] = {};
@@ -27,7 +32,8 @@ static struct {
   bool albumStatusKnown = false;
   size_t commandSize = 0;
   uint32_t configuredSession = 0, lastId = 0, restartRequest = 0;
-  uint32_t albumRateTarget = 0;
+  uint32_t albumRateTarget = 0; // Quiet-rate return after the album exits.
+  screen_album_rate_state albumRate = {};
   uint32_t albumId=0, albumEpoch=0, albumOwned[MEDIA_IMAGE_SLOTS]={};
   unsigned result = MEDIA_OFFLINE, lastOp = 0;
   const char *state = "unavailable", *requestState = "idle";
@@ -94,12 +100,22 @@ static bool screenMediaBaud(uint32_t rate) {
   return ok;
 }
 static void screenMediaFallback() {
-  bool retry = screenMedia.phase && screenMedia.automatic && screenMedia.mode;
+  const bool albumRetry = screenMedia.albumRate.negotiating;
+  bool retry = !albumRetry && screenMedia.phase &&
+               screenMedia.automatic && screenMedia.mode;
   screenMedia.failedPhase = screenMedia.phase;
   screenRelayStop();
   screenMediaBaud(115200);
   screenMedia.phase = 0;
-  if (retry) {
+  if (screenMedia.baudLease) {
+    screenMedia.baudLease = false;
+    screenMediaTransportRelease();
+  }
+  if (albumRetry) {
+    // Retry the same speed three times after the initial attempt; only then
+    // step down to 460800, 230400 and finally the 115200 base link.
+    screenAlbumRateFailed(screenMedia.albumRate, millis());
+  } else if (retry) {
     screenMedia.autoIndex++;
     screenMedia.attempted = false;
   }
@@ -113,14 +129,33 @@ static void screenMediaFallback() {
   }
 }
 static void screenMediaSnapshot(const uint8_t *p, size_t n) {
-  if (n == sizeof(screenMedia.snapshot) + MEDIA_ALBUM_MODE_STATUS_BYTES) {
+  const size_t legacyAlbum = sizeof(screenMedia.snapshot) + MEDIA_ALBUM_MODE_STATUS_BYTES_V6;
+  const size_t extendedAlbum = sizeof(screenMedia.snapshot) + MEDIA_ALBUM_MODE_STATUS_BYTES;
+  if (n == legacyAlbum || n == extendedAlbum) {
     if (p[31] < 6) return;
+    const bool extended = n == extendedAlbum;
     const bool wasAlbumActive = screenMedia.albumStatusKnown && screenMedia.albumStatus[16] != 0;
-    memcpy(screenMedia.albumStatus, p + sizeof(screenMedia.snapshot), MEDIA_ALBUM_MODE_STATUS_BYTES);
+    memset(screenMedia.albumStatus,0,sizeof(screenMedia.albumStatus));
+    memcpy(screenMedia.albumStatus,p+sizeof(screenMedia.snapshot),
+           extended?MEDIA_ALBUM_MODE_STATUS_BYTES:MEDIA_ALBUM_MODE_STATUS_BYTES_V6);
+    if(!extended) {
+      screenMedia.albumStatus[19]=SCREEN_ALBUM_TRANSITION_CROSSFADE;
+      screenMedia.albumStatus[20]=300&255;
+      screenMedia.albumStatus[21]=300>>8;
+    }
     screenMedia.albumStatusKnown = true;
     const bool albumActive = screenMedia.albumStatus[16] != 0;
-    if (wasAlbumActive != albumActive)
-      screenMedia.albumRateTarget = albumActive ? screenMedia.desired : 115200u;
+    if (wasAlbumActive != albumActive) {
+      if (albumActive) {
+        screenMedia.albumRateTarget = 0;
+        screenAlbumRateBegin(screenMedia.albumRate, millis());
+        // Dedicated album negotiation owns the rate selection while active.
+        screenMedia.attempted = true;
+      } else {
+        screenAlbumRateEnd(screenMedia.albumRate);
+        screenMedia.albumRateTarget = 115200u;
+      }
+    }
     screenMedia.albumId = media_u32(screenMedia.albumStatus + 4);
     n = sizeof(screenMedia.snapshot);
   }
@@ -216,6 +251,12 @@ static void screenMediaPacket(void *, unsigned channel, uint32_t session,
       screenMedia.ready = true;
       screenMedia.state = "ready";
       screenMedia.seen = millis();
+      if (screenMedia.baudLease) {
+        screenMedia.baudLease = false;
+        screenMediaTransportRelease();
+      }
+      if (screenMedia.albumRate.negotiating)
+        screenAlbumRateSuccess(screenMedia.albumRate);
     }
     return;
   }
@@ -277,6 +318,10 @@ static bool screenMediaAnnounce(const String &arg) {
       !media_rate_valid(rate))
     return true;
   if (screenMedia.session != session) {
+    if (screenMedia.baudLease) {
+      screenMedia.baudLease = false;
+      screenMediaTransportRelease();
+    }
     screenRelayStop();
     screenMedia.session = session;
     screenMedia.albumId=0;memset(screenMedia.albumOwned,0,sizeof(screenMedia.albumOwned));
@@ -290,6 +335,8 @@ static bool screenMediaAnnounce(const String &arg) {
     memset(screenMedia.snapshot, 0, sizeof(screenMedia.snapshot));
     memset(screenMedia.albumStatus, 0, sizeof(screenMedia.albumStatus));
     screenMedia.albumStatusKnown = false;
+    screenMedia.albumRateTarget = 0;
+    screenAlbumRateEnd(screenMedia.albumRate);
     screenAlbumPolicyAppliedSession = 0;
     screenAlbumPolicyRetryAt = 0;
     if (screenMedia.pending) {
@@ -385,6 +432,12 @@ static void screenLinkGet(JsonObject out) {
   out["negotiation_phase"] = screenMedia.phase;
   out["last_failed_phase"] = screenMedia.failedPhase;
   out["state"] = screenMedia.state;
+  out["album_rate_ready"] = screenMedia.albumRate.ready &&
+      screenMedia.albumStatusKnown && screenMedia.albumStatus[16] != 0;
+  out["album_rate_target"] = screenMedia.albumRate.negotiating
+      ? screenMedia.albumRate.target : screenMedia.rate;
+  out["album_rate_attempts"] = screenMedia.albumRate.attempts;
+  out["album_rate_step"] = screenMedia.albumRate.index;
   out["session"] = screenMedia.session;
   out["crc_errors"] = screenMedia.parser.crc_errors;
   out["framing_errors"] = screenMedia.parser.framing_errors;
@@ -453,11 +506,14 @@ static const char *screenPushState(unsigned state) {
 static bool screenMediaAlbumPolicyMatchesStatus() {
   if (!screenMedia.albumStatusKnown) return false;
   const uint8_t *a = screenMedia.albumStatus;
-  return bool(a[9]) == screenAlbumPolicy.above_schedule &&
-         a[10] == screenAlbumPolicy.brightness &&
-         a[11] == screenAlbumPolicy.exit_mask &&
-         (a[12] | unsigned(a[13]) << 8) == screenAlbumPolicy.external_minutes &&
-         (a[14] | unsigned(a[15]) << 8) == screenAlbumPolicy.battery_minutes;
+  const bool legacy = bool(a[9]) == screenAlbumPolicy.above_schedule &&
+      a[10] == screenAlbumPolicy.brightness && a[11] == screenAlbumPolicy.exit_mask &&
+      (a[12] | unsigned(a[13]) << 8) == screenAlbumPolicy.external_minutes &&
+      (a[14] | unsigned(a[15]) << 8) == screenAlbumPolicy.battery_minutes;
+  if(!legacy)return false;
+  if(screenMedia.snapshot[31]<7)return true;
+  return a[19]==screenAlbumPolicy.transition &&
+      (a[20] | unsigned(a[21]) << 8)==screenAlbumPolicy.transition_ms;
 }
 static void screenMediaGet(JsonObject out, bool all = true) {
   out["available"] = screenMediaAvailable();
@@ -471,6 +527,7 @@ static void screenMediaGet(JsonObject out, bool all = true) {
   out["update_supported"] = (screenBridge.capabilities & SCREEN_CAP_PUSH_UPDATE) != 0;
   out["native_album_supported"] = screenMediaAvailable() && screenMedia.snapshot[31] >= 5;
   out["dedicated_album_supported"] = screenMediaAvailable() && screenMedia.albumStatusKnown && screenMedia.snapshot[31] >= 6;
+  out["album_transition_supported"] = screenMediaAvailable() && screenMedia.albumStatusKnown && screenMedia.snapshot[31] >= 7;
   out["album_protocol_version"] = screenMedia.snapshot[31];
   screenAlbumPolicyToJson(out.createNestedObject("album_settings"), screenAlbumPolicy);
   out["album_settings_applied"] = screenMediaAvailable() &&
@@ -491,6 +548,9 @@ static void screenMediaGet(JsonObject out, bool all = true) {
     mode["active"] = a[16]!=0;
     mode["page"] = a[17];
     mode["applied_brightness"] = a[18];
+    mode["transition"] = screenAlbumTransitionName(a[19]);
+    mode["duration_ms"] = a[20] | unsigned(a[21])<<8;
+    mode["last_transition"] = a[22];
   }
   out["policy_supported"] = (screenBridge.capabilities & SCREEN_CAP_PUSH_POLICY) != 0;
   out["last_push_id"] = media_u32(screenMedia.snapshot + 32);
@@ -763,19 +823,31 @@ static const char *screenMediaCommand(const String &action,
   if (action.startsWith("screen.album.mode.")) {
     if (!screenMediaAvailable() || !screenMedia.albumStatusKnown || screenMedia.snapshot[31]<6) return "not_ready";
     if (action == "screen.album.mode.policy") {
-      if (params.size()!=7 || !screenFields(params,"|priority||brightness||external_minutes||battery_minutes||exit_single||exit_double||exit_manual|") ||
+      const bool extended=params.size()==9;
+      if ((params.size()!=7 && !extended) ||
+          !screenFields(params,extended?
+            "|priority||brightness||external_minutes||battery_minutes||exit_single||exit_double||exit_manual||transition||duration_ms|":
+            "|priority||brightness||external_minutes||battery_minutes||exit_single||exit_double||exit_manual|") ||
           !params["priority"].is<const char *>() || !params["brightness"].is<unsigned>() ||
           !params["external_minutes"].is<unsigned>() || !params["battery_minutes"].is<unsigned>() ||
-          !params["exit_single"].is<bool>() || !params["exit_double"].is<bool>() || !params["exit_manual"].is<bool>()) return "invalid_params";
+          !params["exit_single"].is<bool>() || !params["exit_double"].is<bool>() || !params["exit_manual"].is<bool>() ||
+          (extended && (!params["transition"].is<const char *>() || !params["duration_ms"].is<unsigned>())))
+        return "invalid_params";
+      if(extended && screenMedia.snapshot[31]<7)return "unsupported";
       const char *priority=params["priority"];
       unsigned br=params["brightness"],ext=params["external_minutes"],bat=params["battery_minutes"];
       if ((strcmp(priority,"high") && strcmp(priority,"low")) || !br || br>100 || ext>1440 || bat>1440) return "invalid_params";
-      ScreenAlbumPolicy next = {
-        !strcmp(priority,"high"), static_cast<uint8_t>(br),
-        static_cast<uint8_t>((params["exit_single"].as<bool>()?1:0) |
-                             (params["exit_double"].as<bool>()?2:0) |
-                             (params["exit_manual"].as<bool>()?4:0)),
-        static_cast<uint16_t>(ext), static_cast<uint16_t>(bat)};
+      ScreenAlbumPolicy next = screenAlbumPolicy;
+      next.above_schedule=!strcmp(priority,"high");next.brightness=static_cast<uint8_t>(br);
+      next.exit_mask=static_cast<uint8_t>((params["exit_single"].as<bool>()?1:0) |
+          (params["exit_double"].as<bool>()?2:0) | (params["exit_manual"].as<bool>()?4:0));
+      next.external_minutes=static_cast<uint16_t>(ext);next.battery_minutes=static_cast<uint16_t>(bat);
+      if(extended) {
+        next.transition=screenAlbumTransitionId(params["transition"].as<const char *>());
+        unsigned duration=params["duration_ms"];
+        if(duration>1500)return "invalid_params";
+        next.transition_ms=static_cast<uint16_t>(duration);
+      }
       if (!screenAlbumPolicyValid(next)) return "invalid_params";
       if (!screenStoreAvailable) return "storage_error";
       if (screenMedia.pending || screenImage.active || screenUploadBusy ||
@@ -790,6 +862,9 @@ static const char *screenMediaCommand(const String &action,
       p[0]=MEDIA_ALBUM_MODE_POLICY;p[1]=next.above_schedule;p[2]=next.brightness;
       p[3]=next.exit_mask;p[4]=next.external_minutes;p[5]=next.external_minutes>>8;
       p[6]=next.battery_minutes;p[7]=next.battery_minutes>>8;n=8;
+      if(screenMedia.snapshot[31]>=7) {
+        p[8]=next.transition;p[9]=next.transition_ms;p[10]=next.transition_ms>>8;n=11;
+      }
       screenAlbumPolicyAppliedSession = 0;
       screenAlbumPolicyRetryAt = 0;
     } else {
@@ -1041,6 +1116,9 @@ static void screenMediaPoll(uint32_t now) {
   if ((screenMedia.phase && (int32_t)(now - screenMedia.deadline) >= 0) ||
       (screenMedia.rate != 115200 &&
        uint32_t(now - screenMedia.seen) > 10000)) {
+    if (!screenMediaMayFallback(screenMedia.baudLease,
+                                screenMediaTransportGate.busy()))
+      return;
     screenMediaFallback();
     return;
   }
@@ -1057,15 +1135,47 @@ static void screenMediaPoll(uint32_t now) {
   }
   if (screenMedia.phase)
     return;
-  /* Album entry uses the configured fast link; after MCU timeout/exit, wait
-   * until the current HTTP batch has drained, then negotiate the quiet rate.
-   * This is a two-sided baud handshake, never a unilateral UART reconfigure. */
-  if (screenMedia.albumRateTarget && !screenMedia.pending &&
-      !screenJpegBusy.load() && screenMediaAvailable()) {
+  /* During a dedicated album session, negotiate 921600 first. Every
+   * candidate gets one initial attempt plus three retries before stepping
+   * down. The HA player waits for album_rate_ready before uploading frame 1. */
+  if (screenMedia.albumRate.negotiating &&
+      screenAlbumRateDue(screenMedia.albumRate, now) &&
+      screenAlbumRateChangeAllowed(screenMedia.pending, screenJpegBusy.load()) &&
+      screenMediaAvailable()) {
+    const uint32_t target = screenMedia.albumRate.target;
+    if (target == screenMedia.rate) {
+      // The 115200 fallback is already active; a valid PONG confirms it.
+      screenAlbumRateSuccess(screenMedia.albumRate);
+      screenMedia.attempted = true;
+    } else {
+      if (!screenMediaTransportAcquire()) return;
+      screenMedia.baudLease = true;
+      uint8_t baud[5] = {MEDIA_BAUD};
+      media_put32(baud + 1, target);
+      screenAlbumRateAttempt(screenMedia.albumRate);
+      if (screenMediaWrite(MEDIA_LINK, 0, baud, sizeof(baud))) {
+        screenMedia.target = target;
+        screenMedia.attempted = true;
+        screenMedia.phase = 1;
+        screenMedia.deadline = now + 2200;
+        screenMedia.ready = false;
+        screenMedia.state = "negotiating";
+        return;
+      }
+      screenMediaFallback();
+      return;
+    }
+  }
+  /* Leaving album mode returns to the quiet base rate after transport drains. */
+  if (screenMedia.albumRateTarget &&
+      screenAlbumRateChangeAllowed(screenMedia.pending, screenJpegBusy.load()) &&
+      screenMediaAvailable()) {
     const uint32_t target = screenMedia.albumRateTarget;
     if (target == screenMedia.rate) {
       screenMedia.albumRateTarget = 0;
     } else {
+      if (!screenMediaTransportAcquire()) return;
+      screenMedia.baudLease = true;
       uint8_t baud[5] = {MEDIA_BAUD};
       media_put32(baud + 1, target);
       if (screenMediaWrite(MEDIA_LINK, 0, baud, sizeof(baud))) {
@@ -1077,11 +1187,14 @@ static void screenMediaPoll(uint32_t now) {
         screenMedia.albumRateTarget = 0;
         return;
       }
+      screenMediaFallback();
+      return;
     }
   }
   if (screenMedia.mode && !screenMedia.attempted &&
       (!screenMedia.deadline || (int32_t)(now - screenMedia.deadline) >= 0) &&
-      !screenImage.active) {
+      !screenImage.active &&
+      screenAlbumRateChangeAllowed(screenMedia.pending, screenJpegBusy.load())) {
     uint32_t target = screenMedia.desired;
     if (screenMedia.automatic) {
       static const unsigned rates[] = {921600, 460800, 230400, 115200};
@@ -1091,17 +1204,24 @@ static void screenMediaPoll(uint32_t now) {
       target = rates[screenMedia.autoIndex < 4 ? screenMedia.autoIndex : 3];
     }
     screenMedia.target = target;
-    screenMedia.attempted = true;
     if (target != screenMedia.rate) {
+      if (!screenMediaTransportAcquire()) return;
+      screenMedia.baudLease = true;
       uint8_t p[5] = {MEDIA_BAUD};
       media_put32(p + 1, target);
-      screenMediaWrite(MEDIA_LINK, 0, p, sizeof(p));
+      if (!screenMediaWrite(MEDIA_LINK, 0, p, sizeof(p))) {
+        screenMedia.baudLease = false;
+        screenMediaTransportRelease();
+        return;
+      }
+      screenMedia.attempted = true;
       screenMedia.phase = 1;
       screenMedia.deadline = now + 2200;
       screenMedia.ready = false;
       screenMedia.state = "negotiating";
       return;
     }
+    screenMedia.attempted = true;
   }
   if (now - screenMedia.ping >= 2000) {
     uint8_t p[6] = {MEDIA_PING,0,0,0,0,1};
@@ -1117,16 +1237,23 @@ static void screenMediaPoll(uint32_t now) {
     } else if (screenAlbumPolicyAppliedSession != screenMedia.session &&
                (!screenAlbumPolicyRetryAt ||
                 (int32_t)(now - screenAlbumPolicyRetryAt) >= 0)) {
-      uint8_t policy[8] = {MEDIA_ALBUM_MODE_POLICY,
-                           static_cast<uint8_t>(screenAlbumPolicy.above_schedule ? 1 : 0),
-                           screenAlbumPolicy.brightness,
-                           screenAlbumPolicy.exit_mask,
-                           static_cast<uint8_t>(screenAlbumPolicy.external_minutes),
-                           static_cast<uint8_t>(screenAlbumPolicy.external_minutes >> 8),
-                           static_cast<uint8_t>(screenAlbumPolicy.battery_minutes),
-                           static_cast<uint8_t>(screenAlbumPolicy.battery_minutes >> 8)};
+      uint8_t policy[11] = {MEDIA_ALBUM_MODE_POLICY,
+                            static_cast<uint8_t>(screenAlbumPolicy.above_schedule ? 1 : 0),
+                            screenAlbumPolicy.brightness,
+                            screenAlbumPolicy.exit_mask,
+                            static_cast<uint8_t>(screenAlbumPolicy.external_minutes),
+                            static_cast<uint8_t>(screenAlbumPolicy.external_minutes >> 8),
+                            static_cast<uint8_t>(screenAlbumPolicy.battery_minutes),
+                            static_cast<uint8_t>(screenAlbumPolicy.battery_minutes >> 8)};
+      size_t policy_size=8;
+      if(screenMedia.snapshot[31]>=7) {
+        policy[8]=screenAlbumPolicy.transition;
+        policy[9]=static_cast<uint8_t>(screenAlbumPolicy.transition_ms);
+        policy[10]=static_cast<uint8_t>(screenAlbumPolicy.transition_ms>>8);
+        policy_size=11;
+      }
       StaticJsonDocument<64> reply;
-      const char *code = screenMediaSubmit(policy, sizeof(policy),
+      const char *code = screenMediaSubmit(policy, policy_size,
                                            reply.to<JsonObject>());
       screenAlbumPolicyRetryAt = now + (!strcmp(code, "accepted") ? 5000 : 1000);
     }

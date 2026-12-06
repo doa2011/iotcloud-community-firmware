@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "repository": "doa2011/iotcloud-community-frontend",
-  "commit": "a6d4dcdaa1151de5cd6cafcb040b8ad592cce439",
-  "release": "frontend-a6d4dcdaa1151de5cd6cafcb040b8ad592cce439",
+  "commit": "b620cd779e0bf61bdf1cf689f53006c491135ebd",
+  "release": "frontend-b620cd779e0bf61bdf1cf689f53006c491135ebd",
   "asset": "frontend.tar.gz",
-  "sha256": "81770079ffe1a63d112beedffb366feac08a62e2cb79d51ac0ac46b991b8d824"
+  "sha256": "379841c89b1d10f87402fa97c829baeb65a663d0692544d0c38f6cabe78e637a"
 }

@@ -22,6 +22,7 @@ static bool otaInstallLease;
 static bool screenOtaPowerLeaseActive(){return screenImage.active||otaInstallLease;}
 static uint32_t ms;
 static unsigned saves;
+static DynamicJsonDocument screenSavedSettings(1024);
 static std::vector<uint8_t> sent;
 static uint32_t millis(){return ms;}
 static bool screenSave(){saves++;return saveOk;}
@@ -157,5 +158,33 @@ int main(){
  params.clear();assert(!strcmp(previewCall("screen.sense.cancel"),"ok"));
  sa[3]=5;scene_put32(sa+4,screenSense.request);screenSenseReceive(sa,20);assert(!screenSenseBusy());
 
+ // Weather configuration: validate the exact command, persistence, capability
+ // gate, interlocks, stale ACKs, timeout/retry, and link-session replay.
+ auto weatherCall=[&](const char *action){out.clear();return screenWeatherPerfCommand(String(action),params.as<JsonObjectConst>(),out.to<JsonObject>());};
+ params.clear();assert(!strcmp(weatherCall("screen.weather.performance.get"),"ok"));
+ assert(out["supported"]==false&&out["interval_ms"]==50);
+ params["mode"]=1;params["complexity"]=2;params["interval_ms"]=32;
+ assert(!strcmp(weatherCall("screen.weather.performance.set"),"invalid_params"));
+ params["interval_ms"]=67;params["extra"]=1;
+ assert(!strcmp(weatherCall("screen.weather.performance.set"),"invalid_params"));
+ params.remove("extra");saveOk=false;
+ assert(!strcmp(weatherCall("screen.weather.performance.set"),"storage_error"));
+ assert(!screenSavedSettings.containsKey("weather_performance"));
+ saveOk=true;screenBridge.capabilities|=SCREEN_CAP_WEATHER_PERFORMANCE;
+ otaInstallLease=true;previous=sent;
+ assert(!strcmp(weatherCall("screen.weather.performance.set"),"ok"));
+ assert(sent==previous&&screenWeatherPerf.dirty&&!screenWeatherPerf.pending);
+ otaInstallLease=false;screenWeatherPerfPoll(ms);p=payload();
+ assert(p.size()==SCREEN_WEATHER_PERFORMANCE_REQUEST_BYTES&&p[0]==SCREEN_MSG_WEATHER_PERFORMANCE&&p[2]==SCREEN_WEATHER_PERFORMANCE_SET&&p[3]==1&&p[4]==2&&p[5]==67);
+ uint8_t wa[SCREEN_WEATHER_PERFORMANCE_STATUS_BYTES]={SCREEN_MSG_WEATHER_PERFORMANCE_STATUS,1,0};
+ wa[7]=67;scene_put32(wa+12,screenWeatherPerf.request-1);
+ screenWeatherPerfReceive(wa,sizeof(wa));assert(screenWeatherPerf.pending);
+ scene_put32(wa+12,screenWeatherPerf.request);scene_put32(wa+16,12);
+ screenWeatherPerfReceive(wa,sizeof(wa));assert(!screenWeatherPerf.pending&&screenWeatherPerf.have);
+ params.clear();assert(!strcmp(weatherCall("screen.weather.performance.get"),"ok"));
+ assert(out["available"]==true&&out["effective_interval_ms"]==67&&out["draw_calls"]==12);
+ screenBridge.session++;screenWeatherPerfPoll(ms);assert(screenWeatherPerf.pending&&!screenWeatherPerf.have);
+ ms+=5000;screenWeatherPerfPoll(ms);assert(!screenWeatherPerf.pending&&screenWeatherPerf.dirty);
+ ms+=1000;screenWeatherPerfPoll(ms);assert(screenWeatherPerf.pending);
 
 }
