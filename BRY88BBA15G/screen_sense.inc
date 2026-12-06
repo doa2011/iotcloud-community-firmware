@@ -7,7 +7,7 @@ static struct {
  uint16_t effective_interval_ms=0,actual_fps_x10=0;uint8_t active_particles=0;
  uint8_t code=0,applied_mode=SCREEN_WEATHER_PERFORMANCE_AUTO,applied_complexity=SCREEN_WEATHER_COMPLEXITY_BALANCED;
  uint16_t applied_interval_ms=50;
- bool pending=false,have=false,dirty=true,applied=false;
+ bool pending=false,have=false,dirty=true,applied=false,cycle=false;
  const char *state="idle";
 } screenWeatherPerf;
 static void screenWeatherPerfConfig(uint8_t &mode,uint8_t &complexity,uint16_t &interval){
@@ -15,6 +15,14 @@ static void screenWeatherPerfConfig(uint8_t &mode,uint8_t &complexity,uint16_t &
  unsigned m=c["mode"]|0u,q=c["complexity"]|1u,t=c["interval_ms"]|50u;
  if(m>1||q>2||t<33||t>100){m=0;q=1;t=50;}
  mode=(uint8_t)m;complexity=(uint8_t)q;interval=(uint16_t)t;
+}
+static unsigned weatherPlay(){
+ unsigned v=screenSavedSettings["weather_performance"]["play_seconds"]|15u;
+ return v>=1&&v<=255?v:15u;
+}
+static unsigned weatherQuiet(){
+ unsigned v=screenSavedSettings["weather_performance"]["quiet_minutes"]|5u;
+ return v<=255?v:5u;
 }
 static void screenWeatherPerfGet(JsonObject out){
  uint8_t mode,complexity;uint16_t interval;screenWeatherPerfConfig(mode,complexity,interval);
@@ -24,6 +32,8 @@ static void screenWeatherPerfGet(JsonObject out){
  out["session"]=screenWeatherPerf.session;out["request"]=screenWeatherPerf.request;
  out["mode"]=mode;out["complexity"]=complexity;out["interval_ms"]=interval;
  out["applied"]=available&&screenWeatherPerf.applied;
+ out["cycle_supported"]=supported&&available&&screenWeatherPerf.cycle;
+ out["play_seconds"]=weatherPlay();out["quiet_minutes"]=weatherQuiet();
  out["mcu_mode"]=available?screenWeatherPerf.applied_mode:0;
  out["mcu_complexity"]=available?screenWeatherPerf.applied_complexity:0;
  out["mcu_interval_ms"]=available?screenWeatherPerf.applied_interval_ms:0;
@@ -40,10 +50,12 @@ static bool screenWeatherPerfSend(unsigned op){
  if(!(screenBridge.capabilities&SCREEN_CAP_WEATHER_PERFORMANCE))return false;
  uint8_t mode=0,complexity=0;uint16_t interval=0;
  if(op==SCREEN_WEATHER_PERFORMANCE_SET)screenWeatherPerfConfig(mode,complexity,interval);
- uint8_t p[SCREEN_WEATHER_PERFORMANCE_REQUEST_BYTES]={SCREEN_MSG_WEATHER_PERFORMANCE,1,(uint8_t)op,mode,complexity,(uint8_t)interval,(uint8_t)(interval>>8),0};
+ uint8_t p[SCREEN_WEATHER_PERFORMANCE_REQUEST_BYTES+2]={SCREEN_MSG_WEATHER_PERFORMANCE,1,(uint8_t)op,mode,complexity,(uint8_t)interval,(uint8_t)(interval>>8),0};
  if(!++screenWeatherPerf.request)++screenWeatherPerf.request;
  scene_put32(p+8,screenWeatherPerf.request);
- if(!bry_bridge_send(&screenBridge,p,sizeof(p),SCREEN_CAP_WEATHER_PERFORMANCE))return false;
+ bool extended=screenWeatherPerf.have&&screenWeatherPerf.cycle&&screenWeatherPerf.session==screenBridge.session&&op==SCREEN_WEATHER_PERFORMANCE_SET;
+ if(extended){p[12]=(uint8_t)weatherPlay();p[13]=(uint8_t)weatherQuiet();}
+ if(!bry_bridge_send(&screenBridge,p,extended?sizeof(p):SCREEN_WEATHER_PERFORMANCE_REQUEST_BYTES,SCREEN_CAP_WEATHER_PERFORMANCE))return false;
  screenWeatherPerf.session=screenBridge.session;screenWeatherPerf.pending=true;
  screenWeatherPerf.deadline=millis()+5000;screenWeatherPerf.state="pending";screenWeatherPerf.dirty=false;
  if(op==SCREEN_WEATHER_PERFORMANCE_SET)screenWeatherPerf.applied=false;
@@ -60,7 +72,8 @@ static void screenWeatherPerfReceive(const uint8_t *p,size_t n){
  screenWeatherPerf.effective_interval_ms=(uint16_t)(p[7]|(uint16_t)p[8]<<8);
  uint8_t wanted_mode,wanted_complexity;uint16_t wanted_interval;
  screenWeatherPerfConfig(wanted_mode,wanted_complexity,wanted_interval);
- bool matches=screenWeatherPerf.applied_mode==wanted_mode&&
+ screenWeatherPerf.cycle=p[9]==0xc1;
+ bool matches=(!screenWeatherPerf.cycle||(p[10]==weatherPlay()&&p[11]==weatherQuiet()))&&screenWeatherPerf.applied_mode==wanted_mode&&
               screenWeatherPerf.applied_complexity==wanted_complexity&&
               screenWeatherPerf.applied_interval_ms==wanted_interval;
  if(p[2]){
@@ -107,13 +120,21 @@ static const char *screenWeatherPerfCommand(const String &action,JsonObjectConst
   screenWeatherPerfPoll(millis());screenWeatherPerfGet(out);return "ok";
  }
  if(action!="screen.weather.performance.set")return "unknown_action";
- if(params.size()!=3||
+ bool timing=params.size()==5;
+ if(timing&&(!params["play_seconds"].is<unsigned>()||!params["quiet_minutes"].is<unsigned>()||
+    params["play_seconds"].as<unsigned>()<1||params["play_seconds"].as<unsigned>()>255||
+    params["quiet_minutes"].as<unsigned>()>255))return "invalid_params";
+ if((!timing&&params.size()!=3)||
     !params["mode"].is<unsigned>()||!params["complexity"].is<unsigned>()||
     !params["interval_ms"].is<unsigned>())return "invalid_params";
  unsigned mode=params["mode"],complexity=params["complexity"],interval=params["interval_ms"];
  if(mode>1||complexity>2||interval<33||interval>100)return "invalid_params";
  DynamicJsonDocument previous(screenSavedSettings.capacity());
  if(!previous.capacity()||!previous.set(screenSavedSettings))return "busy";
+ if(timing){
+  screenSavedSettings["weather_performance"]["play_seconds"]=params["play_seconds"].as<unsigned>();
+  screenSavedSettings["weather_performance"]["quiet_minutes"]=params["quiet_minutes"].as<unsigned>();
+ }
  screenSavedSettings["weather_performance"]["mode"]=mode;
  screenSavedSettings["weather_performance"]["complexity"]=complexity;
  screenSavedSettings["weather_performance"]["interval_ms"]=interval;
