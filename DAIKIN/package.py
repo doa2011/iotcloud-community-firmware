@@ -14,12 +14,13 @@ root = project.parent
 sys.path.insert(0, str(root / 'tools/release'))
 from products import asset_stem
 variant = os.environ.get('PHICOMM_FIRMWARE_VARIANT', 'full')
-g3 = variant == 'g3'
+lab = variant == 'g3-mi-home'
+g3 = variant in ('g3', 'g3-mi-home')
 model = 'bry88bba15g' if g3 else 'daikin'
 build_variant = variant
-variant = 'full' if g3 else variant
-stem = asset_stem(model, variant)
-out = root / ('build/daikin-g3-release' if g3 else 'build/daikin-release' if variant == 'full' else 'build/daikin-hub-release')
+variant = 'mi-home' if lab else 'full' if g3 else variant
+stem = 'daikin-g3-mi-home-lab' if lab else asset_stem(model, variant)
+out = root / ('build/daikin-g3-mi-home-lab' if lab else 'build/daikin-g3-release' if g3 else 'build/daikin-release' if variant == 'full' else 'build/daikin-hub-release')
 out.mkdir(parents=True, exist_ok=True)
 for pattern in ('daikin-*.bin', 'phicomm_daikin*.bin', stem + '*.bin'):
     for stale in out.glob(pattern): stale.unlink()
@@ -28,14 +29,14 @@ tool = core / 'packages/tool-esptoolpy/esptool.py'
 framework = core / 'packages/framework-arduinoespressif32'
 manifest = {'hardware_model':'BRY88BBA15G' if g3 else 'BRY88AX151K','flash_size':8388608 if g3 else 4194304,'factory_offset':0,'firmware_variant':variant,'variants':{}}
 for sensor_variant in ('auto',):
-    name = 'bry88bba15g' if g3 else 'bry88ab-hub' if variant == 'hub' else 'bry88ab'
+    name = 'bry88bba15g-mi-home' if lab else 'bry88bba15g' if g3 else 'bry88ab-hub' if variant == 'hub' else 'bry88ab'
     build = project / '.pio/build' / name
     app = (build / 'firmware.bin').read_bytes()
     target = (b'BRY88BBA15G' if g3 else b'BRY88AB151K').ljust(32,b'\0')
     if (len(app) < 352 or app[0] != 0xe9 or
             struct.unpack_from('<I', app, 32)[0] != 0xabcd5432 or app[288:320] != target):
         raise RuntimeError('Missing or misplaced OTA model descriptor: ' + name)
-    identities = {('PHICOMM-DAIKIN-1:' + v).encode().ljust(32,b'\0'):v for v in ('full','hub')}
+    identities = {('PHICOMM-DAIKIN-1:' + v).encode().ljust(32,b'\0'):v for v in ('full','hub','mi-home')}
     image_variant = identities.get(app[320:352])
     if image_variant != variant:
         raise RuntimeError('OTA firmware variant identity does not match package target: ' + name)
@@ -50,6 +51,9 @@ for sensor_variant in ('auto',):
     manifest['variants'][sensor_variant] = {'version':json.loads((project/'generated'/name/(name+'-version.json')).read_text()),
         'application':application.name,'factory':factory.name,'target':target.rstrip(b'\0').decode(),
         'firmware_variant':image_variant}
+if lab:
+    manifest['experimental'] = True
+    manifest['mi_home_pairing'] = False
 manifest['frontend'] = json.loads((project/'generated'/name/'frontend.json').read_text())
 manifest['reference_commit'] = '9519f2916563a4f2d1718b2f0db825169192af82'
 (out/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')

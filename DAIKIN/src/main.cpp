@@ -243,6 +243,9 @@ static std::atomic<bool> screenJpegBusy{false}, screenMediaOtaPreparing{false};
 static const char *g3OnlineCommand(const String &,JsonObjectConst,JsonObject);
 static void g3OnlinePoll();
 #endif
+#ifdef PHICOMM_G3_BLE_LAB
+#include "ble_lab/g3_ble_lab.h"
+#endif
 #include "commands.inc"
 #include "http.inc"
 #ifdef IOTCLOUD_BRY88_SCREEN
@@ -446,6 +449,30 @@ void loop(){
   #ifdef IOTCLOUD_BRY88_SCREEN
   g3OnlinePoll();
   screenPoll(millis());
+#ifdef PHICOMM_G3_BLE_LAB
+  // BLE remains subordinate to screen transfers, weather TLS and ESP OTA.
+  const uint32_t bleNow=millis();
+  const auto fresh=[bleNow](Sensor i){return readings[i].valid(bleNow)?readings[i].value:NAN;};
+  JsonVariantConst batteryStatus=screenSnapshot["status"];
+  float battery=NAN;
+  if(uint32_t(bleNow-screenSnapshotAt)<20000 &&
+     batteryStatus["battery_status"].as<unsigned>()==0x51 &&
+     batteryStatus["battery"].is<unsigned>() &&
+     batteryStatus["battery"].as<unsigned>()<=100)
+    battery=batteryStatus["battery"].as<float>();
+  const auto caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
+  const bool heapOK=heap_caps_get_free_size(caps)>=(g3BleLabReady()?24576:65536) &&
+      heap_caps_get_largest_free_block(caps)>=(g3BleLabReady()?16384:32768);
+  const bool busy=otaActive||g3OnlineBusy||screenUploadBusy||screenImage.active||
+      screenFontBusy()||screenWallpaper.active||screenWallpaper.pending||
+      screenWeatherBusy||screenJpegBusy.load()||screenMediaOtaPreparing.load()||
+      screenMediaNeedsFastPoll()||screenOtaPowerLeaseActive()||
+      screenPowerPhase.load()!=POWER_IDLE||rebootAt;
+  const bool wifiStable=WiFi.status()==WL_CONNECTED&&connectedSince&&
+      uint32_t(bleNow-connectedSince)>10000;
+  g3BleLabPoll(!busy&&heapOK&&wifiStable,
+      g3ble::encode(fresh(TEMPERATURE),fresh(HUMIDITY),fresh(CO2),battery));
+#endif
   // UART publications invalidate status near the end of this iteration.
   // Publish their replacement before tickless idle exposes a busy window.
   if(businessStatusInvalid)pollBusinessStatusCache(millis());

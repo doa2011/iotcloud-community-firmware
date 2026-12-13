@@ -278,6 +278,69 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  g3_ble_lab:
+    name: G3 BLE lab (isolated, no OTA publication)
+    if: github.ref == 'refs/heads/feature/g3-mi-home-ble'
+    needs: frontend
+    runs-on: ubuntu-22.04
+    env:
+      PHICOMM_FIRMWARE_VARIANT: g3-mi-home
+      PHICOMM_FRONTEND_ARCHIVE: ${{ github.workspace }}/build/ci-frontend/frontend.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-frontend
+          path: build/ci-frontend/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio/packages
+            ~/.platformio/platforms
+            DAIKIN/.pio/libdeps
+          key: esp32-g3-ble-lab-${{ runner.os }}-${{ hashFiles('DAIKIN/platformio.ini', 'DAIKIN/ble-lab.sdkconfig') }}
+      - name: Test read-only sensor format and frontend syntax
+        run: |
+          mkdir -p build
+          c++ -std=c++11 -Wall -Wextra -Werror -IDAIKIN/include DAIKIN/tests/g3_ble_sample.cpp -o build/g3-ble-sample
+          build/g3-ble-sample
+          node --check DAIKIN/web/g3_ble_lab.js
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libssl-dev
+          python3 -m pip install platformio==6.2.0 cryptography==46.0.3 msgpack==1.1.2 -r requirements-build.txt
+      - name: Build experimental image with the unchanged stock G3 budget
+        run: |
+          DAIKIN/build.sh
+          python3 tools/release/check_esp_budget.py --variant g3 --layout stock \
+            --build-dir DAIKIN/.pio/build/bry88bba15g-mi-home \
+            --partitions BRY88BBA15G/partitions.csv --output build/g3-ble-budget.json
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: daikin-g3-ble-lab
+          path: |
+            build/daikin-g3-mi-home-lab/
+            build/g3-ble-budget.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: daikin-g3-ble-lab-failed-budget
+          path: build/g3-ble-budget.json
+          if-no-files-found: ignore
+
   esp:
     name: DAIKIN ESP32 ${{ matrix.variant }} firmware
     needs: frontend

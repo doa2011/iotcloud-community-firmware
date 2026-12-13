@@ -13,7 +13,8 @@ sys.path.insert(0, str(root / 'tools'))
 from frontend_release import fetch
 from check_version import resolve_version
 local = os.environ.get('PHICOMM_FRONTEND_SOURCE')
-screen = env['PIOENV'] == 'bry88bba15g'
+lab = env['PIOENV'] == 'bry88bba15g-mi-home'
+screen = lab or env['PIOENV'] == 'bry88bba15g'
 variant = 'hub' if env['PIOENV'] == 'bry88ab-hub' else 'full'
 
 def compress_text(content):
@@ -77,13 +78,20 @@ if screen:
     # Keep the shared page/layout, hide only the unsupported product controls.
     board_style = b'<style>section.card:has(#indicator),#indicatorSettings,#climateSettings,#co2Settings{display:none!important}</style>'
     page = page.replace(b'</head>', board_style + b'</head>')
+    if lab:
+        script = (root/'DAIKIN/web/g3_ble_lab.js').read_bytes()
+        start = page.rfind(b'<script>', 0, page.index(b'UI.start('))
+        if start < 0:
+            raise RuntimeError('BLE lab frontend insertion point missing')
+        page = page[:start+8] + script + b'\n' + page[start+8:]
+        frontend['ble_lab_extension_sha256'] = hashlib.sha256(script).hexdigest()
     data = gzip.compress(page, mtime=0)
     (out/'web.h').write_text('#pragma once\nstatic const unsigned char web_data[] = {' + ','.join(map(str,data)) + '};\n')
     frontend['product'] = 'BRY88BBA15G'
     frontend['adapted_gzip_sha256'] = hashlib.sha256(data).hexdigest()
     (out/'frontend.json').write_text(json.dumps(frontend, indent=2)+'\n')
 # Board ABI used by the already installed firmware. The display name is AX.
-(out/'build_info.h').write_text('#pragma once\n#define DAIKIN_VERSION ' + json.dumps(metadata['version']) + '\n#define DAIKIN_VARIANT ' + json.dumps(variant) + '\n#define DAIKIN_TARGET ' + json.dumps('BRY88BBA15G' if screen else 'BRY88AB151K') + '\n')
+(out/'build_info.h').write_text('#pragma once\n#define DAIKIN_VERSION ' + json.dumps(metadata['version']) + '\n#define DAIKIN_VARIANT ' + json.dumps('mi-home' if lab else variant) + '\n#define DAIKIN_TARGET ' + json.dumps('BRY88BBA15G' if screen else 'BRY88AB151K') + '\n')
 (out/(env['PIOENV']+'-version.json')).write_text(json.dumps(metadata, indent=2)+'\n')
 if screen:
     with (out/'build_info.h').open('a') as file:

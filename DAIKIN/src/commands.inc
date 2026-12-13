@@ -283,17 +283,29 @@ static void capabilities(JsonObject out){
 #ifdef IOTCLOUD_BRY88_SCREEN
   out["indicator_rules_supported"]=false;out["co2_calibration_supported"]=false;out["screen_settings_supported"]=true;
 #endif
+#ifdef PHICOMM_G3_BLE_LAB
+  out["ble_lab_supported"]=true;
+#endif
   out["name_max_bytes"]=63;
 #if !defined(IOTCLOUD_HUB) && !defined(IOTCLOUD_BRY88_SCREEN)
   out["ota_variant_conversion"]="full-to-hub";
 #endif
-  JsonArray a=out.createNestedArray("actions");for(auto name:actions){
+  JsonArray a=out.createNestedArray("actions");
+#ifdef PHICOMM_G3_BLE_LAB
+  a.add("ble_lab.get");a.add("ble_lab.set");
+#endif
+  for(auto name:actions){
 #ifdef IOTCLOUD_BRY88_SCREEN
   if(!strcmp(name,"co2.calibrate")||!strcmp(name,"indicator.set"))continue;
 #endif
   a.add(name);}
 #ifdef IOTCLOUD_BRY88_SCREEN
-  for(auto name:{"screen.link.get","screen.link.set","screen.media.begin","screen.media.chunk","screen.media.commit","screen.media.cancel","screen.media.get","screen.album.set","screen.album.clear","screen.album.mode.get","screen.album.mode.start","screen.album.mode.stop","screen.album.mode.wake","screen.album.mode.frame","screen.album.mode.policy","screen.push.send","screen.push.update","screen.push.get","screen.push.dismiss","screen.push.select","screen.stream.get","screen.stream.set","screen.stream.start","screen.stream.stop","ota.sources.get","ota.check","ota.check.get","ota.install","ota.status.get","screen.calibration.get","screen.calibration.start","screen.calibration.cancel","screen.page.get","screen.page.set","screen.diagnostics.get","screen.diagnostics.start","screen.diagnostics.read","screen.diagnostics.stop","screen.settings.get","screen.settings.set","screen.appearance.get","screen.appearance.set","screen.font.get","screen.font.begin","screen.font.chunk","screen.font.commit","screen.font.cancel","screen.wallpaper.get","screen.wallpaper.begin","screen.wallpaper.chunk","screen.wallpaper.commit","screen.wallpaper.cancel","screen.layout.get","screen.layout.begin","screen.layout.chunk","screen.layout.commit","screen.data.push","screen.data.series","screen.display.get","screen.display.set","screen.resources.get","screen.module.get","screen.module.set","screen.reminders.get","screen.reminders.configure","screen.reminders.set","screen.reminders.delete","screen.reminders.push","screen.reminders.ack","screen.weather.get","screen.weather.set","screen.weather.refresh","screen.log.get","screen.update.get","screen.update.start","screen.update.install","screen.update.cancel","screen.startup.get","screen.startup.set","screen.recovery.get","screen.recovery.restart","screen.recovery.hold","screen.recovery.resume","screen.recovery.enter","screen.boot.read","screen.boot.result.get"})a.add(name);
+  for(auto name:{"screen.link.get","screen.link.set","screen.media.begin","screen.media.chunk","screen.media.commit","screen.media.cancel","screen.media.get","screen.album.set","screen.album.clear","screen.album.mode.get","screen.album.mode.start","screen.album.mode.stop","screen.album.mode.wake","screen.album.mode.frame","screen.album.mode.policy","screen.push.send","screen.push.update","screen.push.get","screen.push.dismiss","screen.push.select","screen.stream.get","screen.stream.set","screen.stream.start","screen.stream.stop","ota.sources.get","ota.check","ota.check.get","ota.install","ota.status.get","screen.calibration.get","screen.calibration.start","screen.calibration.cancel","screen.page.get","screen.page.set","screen.diagnostics.get","screen.diagnostics.start","screen.diagnostics.read","screen.diagnostics.stop","screen.settings.get","screen.settings.set","screen.appearance.get","screen.appearance.set","screen.font.get","screen.font.begin","screen.font.chunk","screen.font.commit","screen.font.cancel","screen.wallpaper.get","screen.wallpaper.begin","screen.wallpaper.chunk","screen.wallpaper.commit","screen.wallpaper.cancel","screen.layout.get","screen.layout.begin","screen.layout.chunk","screen.layout.commit","screen.data.push","screen.data.series","screen.display.get","screen.display.set","screen.resources.get","screen.module.get","screen.module.set","screen.reminders.get","screen.reminders.configure","screen.reminders.set","screen.reminders.delete","screen.reminders.push","screen.reminders.ack","screen.weather.get","screen.weather.set","screen.weather.refresh","screen.log.get","screen.update.get","screen.update.start","screen.update.install","screen.update.cancel","screen.startup.get","screen.startup.set","screen.recovery.get","screen.recovery.restart","screen.recovery.hold","screen.recovery.resume","screen.recovery.enter","screen.boot.read","screen.boot.result.get"}){
+#ifdef PHICOMM_G3_BLE_LAB
+    if(!strncmp(name,"ota.",4))continue;
+#endif
+    a.add(name);
+  }
 #endif
 }
 static bool knownFields(JsonObjectConst obj,const char *allowed){
@@ -376,7 +388,11 @@ static String execute(const String &body,bool binary=true){
   if(binary&&phv_parse(PH_WIRE_MSGPACK,body.c_str(),body.length(),&envelope)&&
      phv_get(&envelope,"action",&readAction)){
     const bool mediaStatus=phv_equal_text(&readAction,"screen.media.get")||phv_equal_text(&readAction,"screen.push.get");
-    const bool shortStatus=phv_equal_text(&readAction,"screen.link.get")||phv_equal_text(&readAction,"screen.stream.get");
+    const bool shortStatus=phv_equal_text(&readAction,"screen.link.get")||phv_equal_text(&readAction,"screen.stream.get")
+#ifdef PHICOMM_G3_BLE_LAB
+      ||phv_equal_text(&readAction,"ble_lab.get")||phv_equal_text(&readAction,"ble_lab.set")
+#endif
+      ;
     if(mediaStatus){
       // Both reject all params. Keep the full queue/history reply budget.
       requestCapacity=1024;
@@ -418,6 +434,19 @@ static String execute(const String &body,bool binary=true){
     }else if(action=="lan.pair.get"){if(!knownFields(params,"|peer|")||params.size()!=1||!lanPairStatus(params["peer"]|"",data))code="invalid_params";}
 #ifdef IOTCLOUD_BRY88_SCREEN
     else if(action.startsWith("ota."))code=g3OnlineCommand(action,params,data);
+#ifdef PHICOMM_G3_BLE_LAB
+    else if(action=="ble_lab.get"||action=="ble_lab.set"){
+      if(action=="ble_lab.set"){
+        if(params.size()!=1||!params["enabled"].is<bool>())code="invalid_params";
+        else if(!g3BleLabEnable(params["enabled"].as<bool>()))code="restart_required";
+      }
+      data["enabled"]=g3BleLabRequested();data["ready"]=g3BleLabReady();
+      data["advertising"]=g3BleLabAdvertising();data["error"]=g3BleLabError();
+      data["free_heap"]=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+      data["largest_block"]=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+      data["mi_home_pairing"]=false;
+    }
+#endif
 #endif
     else if(action=="status.get")state(data);
     else if(action=="diagnostics.get")diagnostics(data);

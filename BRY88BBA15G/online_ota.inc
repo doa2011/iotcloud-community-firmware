@@ -77,6 +77,17 @@ static void g3OnlinePoll(){
   }
 }
 static const char *g3OnlineCommand(const String &action,JsonObjectConst params,JsonObject out){
+#ifdef PHICOMM_G3_BLE_LAB
+  // Never query/install the production G3 OTA channel from this variant.
+  if(action=="ota.sources.get"){
+    out["channel"]="mi-home-lab";out["default"]="";out.createNestedArray("sources");return "ok";
+  }
+  if(action=="ota.check.get"||action=="ota.status.get"){
+    out["state"]="disabled";out["error"]="experimental_channel_not_published";
+    out["available"]=false;out["busy"]=false;return "ok";
+  }
+  return "unsupported";
+#endif
   if(action=="ota.sources.get"){out["default"]="github";out["channel"]=strstr(version,"-rc")?"candidate":"stable";auto a=out.createNestedArray("sources");for(auto s:{"github","cn","global"})a.add(s);return "ok";}
   if(action=="ota.check.get"||action=="ota.status.get"){
     out["state"]=g3Online.state;out["error"]=g3Online.error;out["version"]=g3Online.version;out["available"]=g3Online.available;out["busy"]=g3Online.busy;return "ok";
