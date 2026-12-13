@@ -234,10 +234,55 @@ static std::atomic<bool> screenJpegBusy{false}, screenMediaOtaPreparing{false};
 #ifdef PHICOMM_G3_BLE_LAB
 #include "ble_lab/g3_ble_lab.h"
 #include "../include/g3_memory_policy.h"
+#include "../include/g3_miot_product.h"
 static g3memory::Policy g3MemoryPolicy;
 #endif
 #include "../../BRY88BBA15G/runtime.inc"
 #include "../../BRY88BBA15G/screen_services.inc"
+#ifdef PHICOMM_G3_BLE_LAB
+// Called only by the existing G3 command/UART owner, not by a radio callback.
+static g3miot::Snapshot g3MiotSnapshot(uint32_t now){
+  const auto fresh=[now](Sensor i){return readings[i].valid(now)?readings[i].value:NAN;};
+  JsonVariantConst batteryStatus=screenSnapshot["status"];
+  float battery=NAN;
+  if(uint32_t(now-screenSnapshotAt)<20000 &&
+     batteryStatus["battery_status"].as<unsigned>()==0x51 &&
+     batteryStatus["battery"].is<unsigned>() &&
+     batteryStatus["battery"].as<unsigned>()<=100)
+    battery=batteryStatus["battery"].as<float>();
+  return {{fresh(TEMPERATURE),fresh(HUMIDITY),fresh(CO2),
+           fresh(PM25),fresh(TVOC),battery}};
+}
+static void g3MiotDiagnostics(JsonObject data){
+  const auto p=g3miot::productProfile();
+  const auto sample=g3MiotSnapshot(millis());
+  const bool configured=g3miot::validProfile(p);
+  data["backend"]="sdk_missing";
+  data["profile_configured"]=configured;
+  data["registered"]=false;
+  data["pairing_supported"]=false;
+  JsonArray fields=data.createNestedArray("properties");
+  for(size_t i=0;i<g3miot::count;++i){
+    const auto field=static_cast<g3miot::Field>(i);
+    JsonObject row=fields.createNestedObject();
+    row["name"]=g3miot::name(field);row["unit"]=g3miot::unit(field);
+    const bool valid=g3miot::physical(field,sample.values[i]);
+    row["valid"]=valid;
+    if(valid)row["value"]=sample.values[i];else row["value"]=nullptr;
+    if(configured)for(size_t j=0;j<p.size;++j){
+      const auto &prop=p.properties[j];
+      if(prop.field!=field)continue;
+      row["siid"]=prop.siid;row["piid"]=prop.piid;
+      row["notify"]=prop.notify;
+      g3miot::Value value{};
+      if(g3miot::convert(prop,sample,value)==g3miot::Result::Ok)
+        row["mapped_value"]=value.number;
+      else row["mapped_value"]=nullptr;
+    }
+  }
+}
+#endif
+
 #else
 #include "sensors.inc"
 #endif
@@ -454,14 +499,7 @@ void loop(){
 #ifdef PHICOMM_G3_BLE_LAB
   // BLE remains subordinate to screen transfers, weather TLS and ESP OTA.
   const uint32_t bleNow=millis();
-  const auto fresh=[bleNow](Sensor i){return readings[i].valid(bleNow)?readings[i].value:NAN;};
-  JsonVariantConst batteryStatus=screenSnapshot["status"];
-  float battery=NAN;
-  if(uint32_t(bleNow-screenSnapshotAt)<20000 &&
-     batteryStatus["battery_status"].as<unsigned>()==0x51 &&
-     batteryStatus["battery"].is<unsigned>() &&
-     batteryStatus["battery"].as<unsigned>()<=100)
-    battery=batteryStatus["battery"].as<float>();
+  const auto sample=g3MiotSnapshot(bleNow);
   const auto caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
   const size_t freeHeap=heap_caps_get_free_size(caps),largestBlock=heap_caps_get_largest_free_block(caps);
   const bool busy=otaActive||g3OnlineBusy||screenUploadBusy||screenImage.active||
@@ -474,7 +512,7 @@ void loop(){
   const auto decision=g3MemoryPolicy.poll(bleNow,g3BleLabRequested(),wifiStable,busy,
       screenWeatherMemoryWaiting||screenWeatherBusy,freeHeap,largestBlock,g3BleLabReady());
   g3BleLabPoll(decision.allow,decision.reclaim,
-      g3ble::encode(fresh(TEMPERATURE),fresh(HUMIDITY),fresh(CO2),battery));
+      g3ble::encode(sample.values[0],sample.values[1],sample.values[2],sample.values[5]));
 #endif
   // UART publications invalidate status near the end of this iteration.
   // Publish their replacement before tickless idle exposes a busy window.

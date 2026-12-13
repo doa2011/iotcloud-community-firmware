@@ -285,6 +285,7 @@ static void capabilities(JsonObject out){
 #endif
 #ifdef PHICOMM_G3_BLE_LAB
   out["ble_lab_supported"]=true;
+  out["mi_home_adapter_diagnostics"]=true;
 #endif
   out["name_max_bytes"]=63;
 #if !defined(IOTCLOUD_HUB) && !defined(IOTCLOUD_BRY88_SCREEN)
@@ -292,7 +293,7 @@ static void capabilities(JsonObject out){
 #endif
   JsonArray a=out.createNestedArray("actions");
 #ifdef PHICOMM_G3_BLE_LAB
-  a.add("ble_lab.get");a.add("ble_lab.set");
+  a.add("ble_lab.get");a.add("ble_lab.set");a.add("mi_home.get");
 #endif
   for(auto name:actions){
 #ifdef IOTCLOUD_BRY88_SCREEN
@@ -390,7 +391,7 @@ static String execute(const String &body,bool binary=true){
     const bool mediaStatus=phv_equal_text(&readAction,"screen.media.get")||phv_equal_text(&readAction,"screen.push.get");
     const bool shortStatus=phv_equal_text(&readAction,"screen.link.get")||phv_equal_text(&readAction,"screen.stream.get")
 #ifdef PHICOMM_G3_BLE_LAB
-      ||phv_equal_text(&readAction,"ble_lab.get")||phv_equal_text(&readAction,"ble_lab.set")
+      ||phv_equal_text(&readAction,"ble_lab.get")||phv_equal_text(&readAction,"ble_lab.set")||phv_equal_text(&readAction,"mi_home.get")
 #endif
       ;
     if(mediaStatus){
@@ -435,6 +436,7 @@ static String execute(const String &body,bool binary=true){
 #ifdef IOTCLOUD_BRY88_SCREEN
     else if(action.startsWith("ota."))code=g3OnlineCommand(action,params,data);
 #ifdef PHICOMM_G3_BLE_LAB
+    else if(action=="mi_home.get")g3MiotDiagnostics(data);
     else if(action=="ble_lab.get"||action=="ble_lab.set"){
       if(action=="ble_lab.set"){
         if(params.size()!=1||!params["enabled"].is<bool>())code="invalid_params";

@@ -66,3 +66,66 @@ A failed lifecycle stays failed until reboot. The normal G3 variant is unchanged
 Idle 回收后可能继续释放。关闭 BLE 或天气更新后应核实可用内存恢复、BLE
 可重新广播、相册速率及 HA/MQTT 连接，反复测试启停至少 20 次。生命周期
 失败后需重启（保留原有配置）；不可认为释放了不可逆的整段 BTDM 内存。
+
+## MIoT application adapter / 米家应用协议适配
+
+This phase adds a read-only MIoT-Spec application layer to the experimental
+G3 build, not a second BLE stack. The normal full build remains unchanged.
+The MCU/UART owner is the sole reader of mutable G3 state; an eventual
+authorized SDK port must exchange a copied six-float snapshot via bounded,
+serialized owner-task messages. The existing memory policy must arbitrate
+radio lifetime and reporting with weather, screen/media and OTA operations.
+
+| G3 measurement | Adapter unit |
+| --- | --- |
+| Temperature | celsius |
+| Relative humidity | percentage |
+| CO2 | ppm |
+| PM2.5 | ug/m3 |
+| TVOC | ppb |
+| Battery | percentage |
+
+Only fresh, physically valid samples are mapped. Invalid or out-of-product-range
+data returns unavailable, not zero. A read requires a verified registered
+session. Notification-capable properties are sent on quantized value changes
+or a 60-second heartbeat, at most one SDK submission per two seconds.
+A failed submission retries the latest data, and registration loss resets
+the report history. These behaviors are host-tested with synthetic instance IDs
+and a fake SDK callback; they are not over-the-air binding tests.
+
+The registered device's actual SIID/PIID, range, format and notify permission
+come from the authorized product definition, not from an existing retail product.
+Export that definition from the [Xiaomi IoT developer platform](https://iot.mi.com/).
+Generate the local mapping (do not commit it or any credentials):
+
+```bash
+python3 DAIKIN/tools/g3_miot_profile.py authorized-spec.json --authorized-product
+```
+
+The script accepts compatible read-only numerical properties, rejects
+ambiguous or incompatible metadata, and never generates credentials.
+For example G3 TVOC in ppb must not be mislabeled as mg/m3.
+The public CI build has no product profile and no Mi Home SDK.
+
+SDK port contract:
+- The authorized SDK owns device registration, authentication, encrypted
+  transport, keys and advertising. Do not run the lab GATT and SDK radio
+  simultaneously. The SDK must support ESP32 and cooperate with Wi-Fi.
+- Use the actual SDK's MIoT-Spec get callback to call
+  `g3miot::Application::read` with a copied current G3 snapshot and verified
+  session. Return a numeric value with the mapped data type or an appropriate
+  SDK error. Do not expose an authentication flag to callers.
+- The serialized SDK owner uses its registered-state API and G3 resource
+  permission to call `Application::report`. Translate the value to the SDK
+  property value type and submit through the SDK property-change API
+  (e.g. `miio_ble_property_changed` in the documented mible API);
+  honour its actual return/ownership rules. Call `registrationLost` on unbind.
+- Only after testing real bind, reads, notifications, gateway reconnect,
+  unbind/rebind and memory recovery with an authorized SDK/product should
+  the branch be considered for a full OTA-compatible integration.
+
+设备设置 > BLE 与内存调度实验的刷新按钮，同时调用 `mi_home.get`。
+显示六项真实传感器采样、是否具有产品属性配置，以及等待授权 SDK 的状态。
+没有有效值时显示不可用。当前公开固件不能被米家发现或绑定；没有写属性、
+伪造身份的广播或第三方产品密钥。适配层已具备属性读取、单位与范围校验、
+变化上报、节流与解绑后状态清理的宿主测试，实际 SDK 的 BLE 注册和传输尚未接入。

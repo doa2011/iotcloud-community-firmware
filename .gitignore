@@ -51,3 +51,6 @@ __pycache__/
 
 # Native Bluetooth provisioning app generated on macOS
 *.app/
+
+# Authorized MIoT product mapping; identity/credential files stay private.
+/DAIKIN/include/g3_miot_product.local.h

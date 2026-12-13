@@ -11,6 +11,7 @@
       const tr = (zh, en) => I18N.lang === 'en' ? en : zh;
       const summary = h('p', {}, tr('尚未读取状态', 'Status not loaded'));
       const details = h('pre', {style:'white-space:pre-wrap;overflow-wrap:anywhere'}, '');
+      const miot = h('pre', {style:'white-space:pre-wrap;overflow-wrap:anywhere'}, '');
       const load = h('button', {type:'button',class:'btn'}, tr('刷新', 'Refresh'));
       const toggle = h('button', {type:'button',class:'btn'}, tr('启用', 'Enable'));
       let enabled = false;
@@ -35,7 +36,17 @@
           tr('天气等待 / 运行','Weather wait / busy')+': '+s.weather_wait+' / '+s.weather_busy
         ].join('\n');
       }
-      load.onclick=()=>run(load,async()=>render(await command('ble_lab.get')));
+      load.onclick=()=>run(load,async()=>{
+        render(await command('ble_lab.get'));
+        if(!caps.mi_home_adapter_diagnostics)return;
+        const state=await command('mi_home.get');
+        miot.textContent=[
+          tr('米家协议层：等待授权 SDK','Mi Home adapter: authorized SDK required'),
+          state.profile_configured?tr('已配置属性实例','Property profile configured'):tr('未配置产品实例','No product profile'),
+          ...state.properties.map(p=>p.name+': '+(p.valid?p.value+' '+p.unit:tr('无有效数据','Unavailable'))+
+            (p.siid?' ['+p.siid+'/'+p.piid+']':''))
+        ].join('\n');
+      });
       toggle.onclick=()=>run(toggle,async()=>{
         render(await command('ble_lab.set',{enabled:!enabled}));
         toast(tr('状态已更新，稍后刷新','Updated; refresh shortly'));
@@ -43,7 +54,7 @@
       page.append(h('section',{class:'card stack',id:'g3BleLab'},
         h('h2',{},tr('BLE 与内存调度实验','BLE and memory lab')),
         h('p',{},tr('仅限自有设备测试。启用后附近设备可读取传感器；重启关闭，不支持米家绑定。','Local test only. Nearby clients can read sensor data when enabled. Off after reboot; no Mi Home pairing.')),
-        summary,details,h('div',{class:'form-actions'},toggle,load)));
+        summary,details,miot,h('div',{class:'form-actions'},toggle,load)));
       load.click();
     };
     return start.call(this,device);
