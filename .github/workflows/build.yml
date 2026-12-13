@@ -280,7 +280,7 @@ jobs:
 
   g3_ble_lab:
     name: G3 BLE ${{ matrix.candidate.label }} (no OTA publication)
-    if: github.ref == 'refs/heads/feature/g3-mi-home-ble'
+    if: github.ref == 'refs/heads/feature/g3-mi-home-ble' || github.ref == 'refs/heads/feature/g3-mi-home-memory-verify'
     needs: frontend
     runs-on: ubuntu-22.04
     strategy:
@@ -321,7 +321,7 @@ jobs:
             ~/.platformio/packages
             ~/.platformio/platforms
             DAIKIN/.pio/libdeps
-          key: esp32-g3-ble-lab-${{ runner.os }}-${{ hashFiles('DAIKIN/platformio.ini', 'DAIKIN/ble-lab.sdkconfig') }}
+          key: esp32-g3-ble-lab-${{ runner.os }}-${{ hashFiles('DAIKIN/platformio.ini', 'DAIKIN/ble-lab.sdkconfig', 'DAIKIN/ble-public-memory.sdkconfig') }}
       - name: Test read-only sensor format and frontend syntax
         run: |
           mkdir -p build

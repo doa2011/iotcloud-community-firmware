@@ -238,8 +238,15 @@ static std::atomic<bool> screenJpegBusy{false}, screenMediaOtaPreparing{false};
 static g3memory::Policy g3MemoryPolicy;
 static g3memory::Reason g3AdmissionReason=g3memory::Reason::Disabled;
 static size_t g3AdmissionHeap=0,g3AdmissionBlock=0;
+static g3memory::Limits g3SampledLimits=g3memory::labLimits;
 static g3memory::Limits g3AdmissionLimits(){
-  return g3sdk::selected()?g3memory::sdkLimits:g3memory::labLimits;
+  if(g3sdk::selected())return g3memory::sdkLimits;
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+  constexpr uint32_t caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_IRAM_8BIT;
+  return g3memory::labAdmissionLimits(heap_caps_get_free_size(caps),heap_caps_get_largest_free_block(caps));
+#else
+  return g3memory::labNoIramLimits;
+#endif
 }
 #endif
 #include "../../BRY88BBA15G/runtime.inc"
@@ -440,6 +447,9 @@ void loop(){
     if(webOperation==4){if(businessStatusReady)webResult=cachedHttpStatus();else webResult="{\"code\":\"busy\"}";}else webResult=otaActive?"{\"code\":\"busy\",\"message\":\"OTA active\"}":webOperation?backupExecute():execute(webBody);}
     // The owner has finished using the upload, including authorization,
     // allocation and OTA rejection paths. Never retain a failed backup body.
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+    if(webOperation==0)webBody=String();
+#endif
     if(webOperation==1||webOperation==2)webBody=String();
 #ifdef IOTCLOUD_BRY88_SCREEN
     if(webOperation==1||webOperation==2)webBackupBasic=false;
@@ -522,8 +532,9 @@ void loop(){
       screenPowerPhase.load()!=POWER_IDLE||rebootAt;
   const bool wifiStable=WiFi.status()==WL_CONNECTED&&connectedSince&&
       uint32_t(bleNow-connectedSince)>10000;
+  g3SampledLimits=g3AdmissionLimits();
   const auto decision=g3MemoryPolicy.poll(bleNow,g3BleLabRequested(),wifiStable,busy,
-      screenWeatherMemoryWaiting||screenWeatherBusy,freeHeap,largestBlock,g3BleLabAllocated(),g3AdmissionLimits());
+      screenWeatherMemoryWaiting||screenWeatherBusy,freeHeap,largestBlock,g3BleLabAllocated(),g3SampledLimits);
   g3AdmissionReason=decision.reason;g3AdmissionHeap=freeHeap;g3AdmissionBlock=largestBlock;
   g3BleLabPoll(decision.allow,decision.reclaim,sample);
 #endif

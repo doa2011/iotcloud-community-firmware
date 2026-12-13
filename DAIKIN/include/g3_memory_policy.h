@@ -9,9 +9,13 @@ namespace g3memory {
 struct Limits {
   size_t startHeap,startBlock,runHeap,runBlock;
 };
-constexpr Limits labLimits={45056,16384,18432,8192};
+constexpr Limits labLimits={51200,16384,18432,8192};
+constexpr Limits labNoIramLimits={61440,24576,18432,8192};
+inline Limits labAdmissionLimits(size_t iram,size_t iramBlock){
+  return iram>=16384&&iramBlock>=4096?labLimits:labNoIramLimits;
+}
 constexpr Limits sdkLimits={65536,32768,24576,16384};
-enum class Reason : uint8_t { Disabled, Wifi, Busy, Weather, Heap, Block, Quiet, Cooldown, Allowed };
+enum class Reason : uint8_t { Disabled, Wifi, Busy, Weather, Heap, Block, Quiet, Cooldown, Headroom, Allowed };
 inline const char *reasonName(Reason r){
   switch(r){
     case Reason::Disabled:return "disabled";
@@ -22,6 +26,7 @@ inline const char *reasonName(Reason r){
     case Reason::Block:return "fragmented_heap";
     case Reason::Quiet:return "quiet_wait";
     case Reason::Cooldown:return "low_memory_cooldown";
+    case Reason::Headroom:return "low_memory_retry_headroom";
     default:return "allowed";
   }
 }
@@ -29,6 +34,13 @@ struct Policy {
   static constexpr uint32_t quietMs=5000, reclaimMs=1500, cooldownMs=30000;
   bool quiet=false, blocked=false, cooling=false;
   uint32_t quietAt=0, blockedAt=0, coolingAt=0;
+  size_t lastAdmission=0,retryFloor=0;
+  // A pressure episode must be followed by a materially better heap sample,
+  // not merely a time delay. Keep the raised floor until manual disable.
+  static constexpr size_t retryGain=8192;
+  size_t startFloor(Limits limits)const{
+    return limits.startHeap>retryFloor?limits.startHeap:retryFloor;
+  }
   struct Decision { bool allow, reclaim; Reason reason; };
   Decision poll(uint32_t now,bool enabled,bool wifi,bool heavy,bool weather,
                 size_t heap,size_t block,bool running,Limits limits=sdkLimits) {
@@ -37,8 +49,14 @@ struct Policy {
     const bool low=lowHeap||lowBlock;
     // Avoid repeatedly starting/tearing down the stack when the post-start
     // reserve proves insufficient. Manual disable resets the quiet/backoff state.
-    if(!enabled)cooling=false;
-    else if(running&&low&&!cooling){cooling=true;coolingAt=now;}
+    if(!enabled){cooling=false;retryFloor=0;lastAdmission=0;}
+    else if(running&&low&&!cooling){
+      cooling=true;coolingAt=now;
+      if(lastAdmission){
+        const size_t floor=lastAdmission>SIZE_MAX-retryGain?SIZE_MAX:lastAdmission+retryGain;
+        if(floor>retryFloor)retryFloor=floor;
+      }
+    }
     const bool pause=!enabled||!wifi||heavy||weather||low;
     if(pause) {
       quiet=false;
@@ -57,8 +75,12 @@ struct Policy {
       }
       cooling=false;
     }
+    if(heap<startFloor(limits)){
+      quiet=false;return {false,false,Reason::Headroom};
+    }
     if(!quiet){quiet=true;quietAt=now;}
     const bool ready=uint32_t(now-quietAt)>=quietMs;
+    if(ready)lastAdmission=heap;
     return {ready,false,ready?Reason::Allowed:Reason::Quiet};
   }
 };

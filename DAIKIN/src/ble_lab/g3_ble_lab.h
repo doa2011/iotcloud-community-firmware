@@ -23,3 +23,6 @@ unsigned g3BleLabHeapAfterStart();
 unsigned g3BleLabHeapBeforeStop();
 unsigned g3BleLabHeapAfterStop();
 unsigned g3BleLabHostStackFree();
+
+unsigned g3BleLabIramBeforeStart();
+unsigned g3BleLabIramAfterStart();

@@ -32,7 +32,7 @@ a normal full backup is not automatically accepted by the experimental version.
 1. Boot the experimental ESP32 and check existing WebUI, HA, weather, album,
    MCU link and serial speed. Check free heap and largest free block before BLE.
 2. In Settings > Device, enable BLE lab. The Wi-Fi station must be connected
-   for >10 seconds, with at least 44 KiB internal free heap and a 16 KiB largest
+   for >10 seconds, with at least 50 KiB internal free heap with dedicated IRAM available (60 KiB otherwise) and a 16 KiB largest
    block for initial public GATT lab startup (the initial experimental build
    used 64/32 KiB; the authorized SDK path retains those original limits). During transfers, OTA, weather TLS or low RAM,
    advertising and connections are paused. After initialization the controller
@@ -61,9 +61,20 @@ Weather waits up to eight seconds for a BLE lifecycle transition, then backs
 off on timeout. Original weather allocation thresholds remain unchanged.
 A failed lifecycle stays failed until reboot. After a low-memory reclaim,
 automatic retry waits 30 seconds plus the five-second stable interval.
-The 48 KiB admission cap prevented startup in a field sample of 47,996 B
-(25,600 B largest block); the 44 KiB lab admission allows that sample while
-the 18/8 KiB running reserve and 64/32 KiB SDK start budget are unchanged.
+The 44 KiB field experiment admitted the radio but observed 24 starts/stops,
+47,000 B before and 16,756 B after startup, and only 260 B historical minimum
+DRAM. Do not lower the running reserve. The public experiment now uses IDF
+4.4.7's NimBLE IRAM_8BIT preferred allocator, retaining the distinct DRAM
+admission counter. It uses a 4096-byte host stack (prior high-water margin
+7188 B), ATT MTU 64, and 2048-byte MQTT I/O buffers instead of 4608 B.
+Arduino already uses four static Wi-Fi RX buffers by default; leave Wi-Fi
+unchanged. Require 50 KiB DRAM with >=16 KiB dedicated IRAM and a >=4 KiB
+IRAM block, otherwise 60 KiB; the 18/8 KiB running reserve and 64/32 KiB
+SDK start budget remain unchanged. After low-memory reclamation also require
+8 KiB more than the previous admission sample before retrying automatically.
+Manual disable resets this learned floor. The policy test replays the field
+data and a modeled memory workload; GitHub compilation and host tests do not
+emulate BLE radio or measure actual device memory.
 The experimental ESP32 also suppresses new weather TLS work from a pending
 album START/WAKE through the MCU-confirmed album mode. An active weather
 worker observes a cancellation flag and unwinds at safe boundaries, not by

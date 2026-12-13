@@ -32,10 +32,18 @@ std::atomic<bool> memorySettled{true};
 int classicRelease=ESP_ERR_INVALID_STATE;
 unsigned classicBefore=0,classicAfter=0,classicBlockBefore=0,classicBlockAfter=0;
 std::atomic<bool> hostExited{true}, advertising{false};
+std::atomic<TaskHandle_t> hostTask{nullptr};
 std::atomic<unsigned> starts{0}, stops{0}, beforeStart{0}, afterStart{0},
-  beforeStop{0}, afterStop{0}, hostStackFree{0};
+  beforeStop{0}, afterStop{0}, hostStackFree{0}, iramBeforeStart{0}, iramAfterStart{0};
 constexpr uint32_t byteCaps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
 unsigned byteHeap(){return heap_caps_get_free_size(byteCaps);}
+unsigned iramHeap(){
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+  return heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_IRAM_8BIT);
+#else
+  return 0;
+#endif
+}
 uint8_t ownAddress=0;
 portMUX_TYPE sampleMux=portMUX_INITIALIZER_UNLOCKED;
 g3ble::Sample current={{1,0,0,0,0,0,0,0,0}};
@@ -64,6 +72,7 @@ const ble_gatt_svc_def services[]={
   {0}
 };
 int gapEvent(ble_gap_event *event, void *) {
+  if(xTaskGetCurrentTaskHandle()==hostTask.load())hostStackFree=uxTaskGetStackHighWaterMark(nullptr);
   if(event->type==BLE_GAP_EVENT_CONNECT && event->connect.status==0)
     {peer=event->connect.conn_handle;advertising=false;}
   if(event->type==BLE_GAP_EVENT_ADV_COMPLETE)advertising=false;
@@ -75,13 +84,15 @@ void sync() {
   if(ble_hs_util_ensure_addr(0)!=0 || ble_hs_id_infer_auto(0,&ownAddress)!=0) {
     failure=-1;return;
   }
+  hostStackFree=uxTaskGetStackHighWaterMark(nullptr);
   ready=true;
 }
 void host(void *) {
   // Own this task explicitly, so startup failures and exit are observable.
+  hostTask=xTaskGetCurrentTaskHandle();
   nimble_port_run();
   hostStackFree=uxTaskGetStackHighWaterMark(nullptr);
-  ready=false;advertising=false;hostExited=true;
+  ready=false;advertising=false;hostTask=nullptr;hostExited=true;
   vTaskDelete(nullptr);
 }
 int begin() {
@@ -123,10 +134,10 @@ int shutdown() {
 void lifecycleWorker(void *){
   const bool start=life==Life::Starting;
   if(start){
-    beforeStart=byteHeap();
+    beforeStart=byteHeap();iramBeforeStart=iramHeap();hostStackFree=0;
     const int rc=begin();
     if(rc)failure=rc;
-    afterStart=byteHeap();
+    afterStart=byteHeap();iramAfterStart=iramHeap();
     if(!rc){++starts;life=Life::Running;}
     else {
       memorySettled=(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE&&hostExited);
@@ -254,5 +265,7 @@ unsigned g3BleLabHeapBeforeStart(){return g3sdk::selected()?g3sdk::heapBeforeSta
 unsigned g3BleLabHeapAfterStart(){return g3sdk::selected()?g3sdk::heapAfterStart():afterStart.load();}
 unsigned g3BleLabHeapBeforeStop(){return g3sdk::selected()?g3sdk::heapBeforeStop():beforeStop.load();}
 unsigned g3BleLabHeapAfterStop(){return g3sdk::selected()?g3sdk::heapAfterStop():afterStop.load();}
+unsigned g3BleLabIramBeforeStart(){return iramBeforeStart.load();}
+unsigned g3BleLabIramAfterStart(){return iramAfterStart.load();}
 unsigned g3BleLabHostStackFree(){return g3sdk::selected()?g3sdk::stackFree():hostStackFree.load();}
 #endif

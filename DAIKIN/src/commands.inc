@@ -400,6 +400,10 @@ static String execute(const String &body,bool binary=true){
     } else if(shortStatus||phv_equal_text(&readAction,"screen.calibration.get")||phv_equal_text(&readAction,"screen.calibration.start")||phv_equal_text(&readAction,"screen.calibration.cancel")||phv_equal_text(&readAction,"screen.weather.get")||phv_equal_text(&readAction,"screen.module.get")||phv_equal_text(&readAction,"screen.page.get")||phv_equal_text(&readAction,"screen.page.set")||phv_equal_text(&readAction,"screen.diagnostics.get")||phv_equal_text(&readAction,"screen.diagnostics.start")||phv_equal_text(&readAction,"screen.diagnostics.read")||phv_equal_text(&readAction,"screen.diagnostics.stop")||phv_equal_text(&readAction,"diagnostics.get")){
       requestCapacity=1024;replyCapacity=4096;
     }
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+    if(phv_equal_text(&readAction,"ble_lab.get")||phv_equal_text(&readAction,"ble_lab.set"))
+      replyCapacity=2048;
+#endif
   }
 #endif
   DynamicJsonDocument request(requestCapacity),reply(replyCapacity);
@@ -453,10 +457,10 @@ static String execute(const String &body,bool binary=true){
       data["advertising"]=g3BleLabAdvertising();data["error"]=g3BleLabError();
       data["free_heap"]=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
       data["largest_block"]=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
-      const auto limits=g3AdmissionLimits();
+      const auto limits=g3SampledLimits;
       data["admission_reason"]=g3memory::reasonName(g3AdmissionReason);
       data["admission_heap"]=g3AdmissionHeap;data["admission_block"]=g3AdmissionBlock;
-      data["start_heap"]=limits.startHeap;data["start_block"]=limits.startBlock;
+      data["start_heap"]=g3MemoryPolicy.startFloor(limits);data["start_block"]=limits.startBlock;
       data["run_heap"]=limits.runHeap;data["run_block"]=limits.runBlock;
       data["classic_release_rc"]=g3BleLabClassicReleaseResult();
       data["classic_heap_before"]=g3BleLabClassicHeapBefore();data["classic_heap_after"]=g3BleLabClassicHeapAfter();
@@ -464,6 +468,11 @@ static String execute(const String &body,bool binary=true){
       data["memory_settled"]=g3BleLabMemorySettled();
       data["min_heap"]=heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
       data["free_iram"]=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_EXEC|MALLOC_CAP_32BIT);
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+      data["free_iram_byte"]=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_IRAM_8BIT);
+      data["iram_before_start"]=g3BleLabIramBeforeStart();
+      data["iram_after_start"]=g3BleLabIramAfterStart();
+#endif
       data["lifecycle"]=g3BleLabLifecycle();
       data["starts"]=g3BleLabStarts();data["stops"]=g3BleLabStops();
       data["heap_before_start"]=g3BleLabHeapBeforeStart();data["heap_after_start"]=g3BleLabHeapAfterStart();

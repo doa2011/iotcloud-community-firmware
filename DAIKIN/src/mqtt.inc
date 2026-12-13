@@ -117,6 +117,8 @@ static void startMqtt(){
   // A hub must leave byte heap available for its HAP graph and UDP receipts.
 #ifdef IOTCLOUD_HUB
   constexpr int bufferSize=1024;
+#elif defined(PHICOMM_G3_PUBLIC_BLE_MEMORY)
+  constexpr int bufferSize=2048; // Input and output: save 5120 B if MQTT is configured.
 #else
   constexpr int bufferSize=4608;
 #endif

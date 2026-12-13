@@ -145,14 +145,27 @@ static esp_err_t commandHandler(httpd_req_t *req){
   }
 #endif
   if(!captureWebAuthorization(req))return ESP_OK;
-  webOperation=0;webBody=body;webDone=false;
+  webOperation=0;
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+  webBody=std::move(body); // No second live copy while the owner parses the command.
+  webResult=String();
+#else
+  webBody=body;
+#endif
+  webDone=false;
   portENTER_CRITICAL(&webMux);webPending=true;portEXIT_CRITICAL(&webMux);
   const uint32_t started=millis();
   while(!webDone){
     if(uint32_t(millis()-started)>=10000)return jsonResponse(req,"503 Service Unavailable","{\"code\":\"timeout\",\"message\":\"Command timed out; query state before retrying\"}");
     delay(1);
   }
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+  const esp_err_t sent=jsonResponse(req,"200 OK",webResult);
+  webResult=String();
+  return sent;
+#else
   return jsonResponse(req,"200 OK",webResult);
+#endif
 }
 static String backupExecute(){
 #ifdef IOTCLOUD_HUB
