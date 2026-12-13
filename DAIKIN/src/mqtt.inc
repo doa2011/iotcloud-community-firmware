@@ -83,6 +83,9 @@ static void mqttEvent(void *,esp_event_base_t,int32_t eventId,void *eventData){
   if(eventId==MQTT_EVENT_DATA&&hubCapture(event,0))return;
 #endif
   if(eventId!=MQTT_EVENT_DATA||event->retain)return; // Never execute retained commands.
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+  if(!mqttPending)return; // Only the configured client owns the receive buffer.
+#endif
   if(event->current_data_offset==0){
     if(mqttQueued)return;
     if(String(event->topic,event->topic_len)=="homeassistant/status"){if(String(event->data,event->data_len)=="online")haBirth=true;return;}
@@ -98,7 +101,18 @@ static void stopMqtt(){
   if(mqtt){esp_mqtt_client_stop(mqtt);esp_mqtt_client_destroy(mqtt);mqtt=nullptr;}
   mqttConnected=false;mqttCommandReady=false;mqttOnline=false;for(auto &s:sessions)s=SensorSession();
   mqttReceiving=false;mqttReceived=0;mqttSensorCommand=false;
-  portENTER_CRITICAL(&mqttMux);mqttQueued=false;mqttPending[0]=0;portEXIT_CRITICAL(&mqttMux);
+  portENTER_CRITICAL(&mqttMux);mqttQueued=false;
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+  if(mqttPending)mqttPending[0]=0;
+#else
+  mqttPending[0]=0;
+#endif
+  portEXIT_CRITICAL(&mqttMux);
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+  // stop/destroy above joins the MQTT event task; no callback uses this
+  // allocation after that point. All stop/start calls run on the owner.
+  delete[] mqttPending;mqttPending=nullptr;
+#endif
 }
 static void startMqtt(){
 #ifdef IOTCLOUD_HUB
@@ -113,6 +127,11 @@ static void startMqtt(){
   mqttRoot="phicomm/v2/"+userKey+"/daikin/"+deviceId;
   sensorRoot="phicomm/v2/"+userKey+"/sensor/"+deviceId;
   if(!*host)return;
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+  mqttPending=new(std::nothrow) char[4097];
+  if(!mqttPending)return;
+  mqttPending[0]=0;
+#endif
   // Both adapters assemble fragmented input and the SDK streams large output.
   // A hub must leave byte heap available for its HAP graph and UDP receipts.
 #ifdef IOTCLOUD_HUB
@@ -133,5 +152,12 @@ static void startMqtt(){
   c.host=host;c.port=config["mqtt"]["port"]|1883;c.username=config["mqtt"]["user"]|"";c.password=config["mqtt"]["password"]|"";
   c.client_id=clientId.c_str();c.lwt_topic=availability.c_str();c.lwt_msg="offline";c.lwt_qos=1;c.lwt_retain=1;c.buffer_size=bufferSize;c.out_buffer_size=bufferSize;c.keepalive=30;
 #endif
-  mqtt=esp_mqtt_client_init(&c);if(mqtt){esp_mqtt_client_register_event(mqtt,MQTT_EVENT_ANY,mqttEvent,nullptr);esp_mqtt_client_start(mqtt);}
+  mqtt=esp_mqtt_client_init(&c);
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+  if(!mqtt){delete[] mqttPending;mqttPending=nullptr;return;}
+  if(esp_mqtt_client_register_event(mqtt,MQTT_EVENT_ANY,mqttEvent,nullptr)!=ESP_OK||
+     esp_mqtt_client_start(mqtt)!=ESP_OK){stopMqtt();return;}
+#else
+  if(mqtt){esp_mqtt_client_register_event(mqtt,MQTT_EVENT_ANY,mqttEvent,nullptr);esp_mqtt_client_start(mqtt);}
+#endif
 }

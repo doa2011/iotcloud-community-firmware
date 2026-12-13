@@ -81,7 +81,12 @@ static uint32_t sgpSince=0, nextSample=0, nextSgp=0, nextPublish=0, connectAt=0;
 static volatile uint32_t rebootAt=0;
 static String deviceId, apName, mqttRoot, deviceHostname;
 static portMUX_TYPE mqttMux=portMUX_INITIALIZER_UNLOCKED;
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+// Allocate only while an MQTT client is configured; HA may use local HTTP.
+static char *mqttPending=nullptr;
+#else
 static char mqttPending[4097];
+#endif
 static volatile bool mqttQueued=false;
 static bool mqttReceiving=false;
 static size_t mqttReceived=0;

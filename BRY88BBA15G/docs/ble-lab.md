@@ -66,7 +66,7 @@ The 44 KiB field experiment admitted the radio but observed 24 starts/stops,
 DRAM. Do not lower the running reserve. The public experiment now uses IDF
 4.4.7's NimBLE IRAM_8BIT preferred allocator, retaining the distinct DRAM
 admission counter. It uses a 4096-byte host stack (prior high-water margin
-7188 B), ATT MTU 64, and 2048-byte MQTT I/O buffers instead of 4608 B.
+7188 B), ATT MTU 64, and 2048-byte MQTT I/O buffers instead of 4608 B. Allocate the 4097 B command inbox only when MQTT is configured; local HTTP-only setups reclaim that static allocation.
 Arduino already uses four static Wi-Fi RX buffers by default; leave Wi-Fi
 unchanged. Require 50 KiB DRAM with >=16 KiB dedicated IRAM and a >=4 KiB
 IRAM block, otherwise 60 KiB; the 18/8 KiB running reserve and 64/32 KiB
