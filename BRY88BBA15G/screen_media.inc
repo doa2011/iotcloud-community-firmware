@@ -38,6 +38,16 @@ static struct {
   unsigned result = MEDIA_OFFLINE, lastOp = 0;
   const char *state = "unavailable", *requestState = "idle";
 } screenMedia;
+#ifdef PHICOMM_G3_BLE_LAB
+static bool screenWeatherAlbumDeferred() {
+  const bool entering=screenMedia.pending &&
+      (screenMedia.lastOp==MEDIA_ALBUM_MODE_START ||
+       screenMedia.lastOp==MEDIA_ALBUM_MODE_WAKE);
+  const bool fresh=screenMedia.session && uint32_t(millis()-screenMedia.seen)<10000;
+  return weatherAlbumDeferred(fresh&&screenMedia.albumStatusKnown,
+                              screenMedia.albumStatus[16]!=0,entering);
+}
+#endif
 static bool screenMediaOtaBlocked() {
   return screenMediaOtaPreparing.load() || screenOtaPowerLeaseActive() || screenUploadBusy ||
          screenInstallPending() || !strcmp(screenImage.state,"staged_verified") ||

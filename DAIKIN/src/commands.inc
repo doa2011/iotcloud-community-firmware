@@ -470,6 +470,7 @@ static String execute(const String &body,bool binary=true){
       data["heap_before_stop"]=g3BleLabHeapBeforeStop();data["heap_after_stop"]=g3BleLabHeapAfterStop();
       data["host_stack_free"]=g3BleLabHostStackFree();
       data["weather_wait"]=screenWeatherMemoryWaiting;data["weather_busy"]=screenWeatherBusy;
+      data["weather_album_deferred"]=screenWeatherAlbumDeferred();
       data["mi_home_pairing"]=g3sdk::available();
     }
 #endif

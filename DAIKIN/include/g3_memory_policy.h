@@ -9,9 +9,9 @@ namespace g3memory {
 struct Limits {
   size_t startHeap,startBlock,runHeap,runBlock;
 };
-constexpr Limits labLimits={49152,16384,18432,8192};
+constexpr Limits labLimits={45056,16384,18432,8192};
 constexpr Limits sdkLimits={65536,32768,24576,16384};
-enum class Reason : uint8_t { Disabled, Wifi, Busy, Weather, Heap, Block, Quiet, Allowed };
+enum class Reason : uint8_t { Disabled, Wifi, Busy, Weather, Heap, Block, Quiet, Cooldown, Allowed };
 inline const char *reasonName(Reason r){
   switch(r){
     case Reason::Disabled:return "disabled";
@@ -21,19 +21,24 @@ inline const char *reasonName(Reason r){
     case Reason::Heap:return "low_heap";
     case Reason::Block:return "fragmented_heap";
     case Reason::Quiet:return "quiet_wait";
+    case Reason::Cooldown:return "low_memory_cooldown";
     default:return "allowed";
   }
 }
 struct Policy {
-  static constexpr uint32_t quietMs=5000, reclaimMs=1500;
-  bool quiet=false, blocked=false;
-  uint32_t quietAt=0, blockedAt=0;
+  static constexpr uint32_t quietMs=5000, reclaimMs=1500, cooldownMs=30000;
+  bool quiet=false, blocked=false, cooling=false;
+  uint32_t quietAt=0, blockedAt=0, coolingAt=0;
   struct Decision { bool allow, reclaim; Reason reason; };
   Decision poll(uint32_t now,bool enabled,bool wifi,bool heavy,bool weather,
                 size_t heap,size_t block,bool running,Limits limits=sdkLimits) {
     const bool lowHeap=heap<(running?limits.runHeap:limits.startHeap);
     const bool lowBlock=block<(running?limits.runBlock:limits.startBlock);
     const bool low=lowHeap||lowBlock;
+    // Avoid repeatedly starting/tearing down the stack when the post-start
+    // reserve proves insufficient. Manual disable resets the quiet/backoff state.
+    if(!enabled)cooling=false;
+    else if(running&&low&&!cooling){cooling=true;coolingAt=now;}
     const bool pause=!enabled||!wifi||heavy||weather||low;
     if(pause) {
       quiet=false;
@@ -46,6 +51,12 @@ struct Policy {
     }
     blocked=false;
     if(running)return {true,false,Reason::Allowed};
+    if(cooling){
+      if(uint32_t(now-coolingAt)<cooldownMs){
+        quiet=false;return {false,false,Reason::Cooldown};
+      }
+      cooling=false;
+    }
     if(!quiet){quiet=true;quietAt=now;}
     const bool ready=uint32_t(now-quietAt)>=quietMs;
     return {ready,false,ready?Reason::Allowed:Reason::Quiet};

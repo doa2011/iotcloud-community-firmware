@@ -3,6 +3,11 @@
 #include <stddef.h>
 /* TLS malloc needs byte-addressable DRAM. ESP.getFreeHeap also counts IRAM
  * which is only usable by aligned 32-bit loads. Never use it as a TLS budget. */
+// A pending START/WAKE suppresses new TLS even before the MCU snapshot arrives.
+// Unknown/stale MCU snapshots do not keep the weather service suspended.
+inline bool weatherAlbumDeferred(bool known,bool active,bool enterPending) {
+  return (known&&active)||enterPending;
+}
 struct WeatherRetry {
   uint32_t next = 0, lastStart = 0;
   unsigned failures = 0;

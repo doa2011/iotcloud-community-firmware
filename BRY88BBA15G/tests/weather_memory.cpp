@@ -5,6 +5,11 @@
 #include <cstring>
 #include <string>
 int main(){
+  assert(!weatherAlbumDeferred(false,true,false));
+  assert(!weatherAlbumDeferred(true,false,false));
+  assert(weatherAlbumDeferred(true,true,false));
+  assert(weatherAlbumDeferred(true,false,true));
+  assert(weatherAlbumDeferred(false,false,true));
   WeatherRetry r;
   assert(!r.memoryReady(200000,16000,true));
   assert(!r.memoryReady(73000,100000,true));

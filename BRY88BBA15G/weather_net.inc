@@ -18,7 +18,7 @@ struct WeatherResult {
   screen_weather value;
   uint8_t stockCode;
   uint32_t generation, stackFreeBytes, startHeap, startBlock, endHeap;
-  bool valid;
+  bool valid, albumDeferred;
   char error[32];
   char stage[24];
   int httpStatus, tlsError;
@@ -31,7 +31,16 @@ static bool screenWeatherBusy = false, screenWeatherRefresh = false;
 #ifdef PHICOMM_G3_BLE_LAB
 static bool screenWeatherMemoryWaiting = false;
 static uint32_t screenWeatherMemorySince = 0;
+static bool screenWeatherAlbumDeferred(); // Defined after this include.
+static std::atomic<bool> screenWeatherCancel{false};
 #endif
+static bool weatherFetchCancelled(){
+#ifdef PHICOMM_G3_BLE_LAB
+  return screenWeatherCancel.load();
+#else
+  return false;
+#endif
+}
 static WeatherRetry screenWeatherRetry;
 static uint32_t screenWeatherAttempts=0,screenWeatherStartHeap=0,screenWeatherStartBlock=0,screenWeatherEndHeap=0;
 static uint32_t screenWeatherGeneration = 1,
@@ -91,10 +100,11 @@ public:
     const uint32_t began = millis();
     IPAddress address;
     failedStage = "dns";
-    if (!WiFi.hostByName(host, address)) {
+    if (weatherFetchCancelled() || !WiFi.hostByName(host, address)) {
       connectMs = millis() - began;
       return 0;
     }
+    if (weatherFetchCancelled()) return 0;
     address.toString().toCharArray(remoteIp, sizeof(remoteIp));
     failedStage = "tcp_connect";
     _timeout = timeout;
@@ -127,6 +137,7 @@ public:
   WeatherBuffer(uint8_t *p, size_t n) : p(p), cap(n) {}
   size_t write(uint8_t c) override { return write(&c, 1); }
   size_t write(const uint8_t *b, size_t n) override {
+    if (weatherFetchCancelled()) return 0;
     if (n > cap - used) {
       overflow = true;
       return 0;
@@ -185,6 +196,7 @@ static bool weatherInflate(const uint8_t *p, size_t n, uint8_t *out, size_t cap,
 }
 static bool weatherGet(const String &url, const WeatherJob &job,
                        DynamicJsonDocument &doc, WeatherResult &result) {
+  if (weatherFetchCancelled()) return false;
   const size_t bodyLimit = !strcmp(job.provider, "openmeteo") ? 4096 : 16384;
   // Release the previous forecast before connecting. Reserve the bounded body
   // first: a successful TLS handshake can leave no contiguous response block,
@@ -233,7 +245,7 @@ static bool weatherGet(const String &url, const WeatherJob &job,
     result.tlsError = tls.lastError(tlsMessage, sizeof(tlsMessage));
     result.verifyFlags = tls.verifyFlags;
   }
-  if (code != 200 || http.getSize() > (int)bodyLimit) {
+  if (weatherFetchCancelled() || code != 200 || http.getSize() > (int)bodyLimit) {
     if (code == 200) strcpy(result.stage, "response_size");
     http.end();
     return false;
@@ -244,7 +256,7 @@ static bool weatherGet(const String &url, const WeatherJob &job,
   http.end();
   tls.stop(); // Release TLS buffers before allocating the gzip output.
   strcpy(result.stage, "response_body");
-  if (received < 0 || stream.overflow || !stream.used)
+  if (weatherFetchCancelled() || received < 0 || stream.overflow || !stream.used)
     return false;
   const uint8_t *body = raw.get();
   size_t size = stream.used;
@@ -353,11 +365,18 @@ static void screenWeatherWorker(void *argument) {
     result.stackFreeBytes = uxTaskGetStackHighWaterMark(nullptr);
     result.endHeap=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
     if(result.tlsError == -0x7f00)strcpy(result.error,"tls_allocation_failed");
+    // The worker alone owns HTTP/TLS. Cancellation never deletes another task
+    // or tears down its socket; it finishes/unwinds at request/body boundaries.
+    result.albumDeferred=weatherFetchCancelled();
     xQueueSend(screenWeatherResults, &result, 0);
   }
   vTaskDelete(nullptr);
 }
 static void screenWeatherPoll(uint32_t now) {
+#ifdef PHICOMM_G3_BLE_LAB
+  const bool albumDeferred=screenWeatherAlbumDeferred();
+  if(albumDeferred&&screenWeatherBusy)screenWeatherCancel.store(true);
+#endif
   if (!screenWeatherResults)
     screenWeatherResults = xQueueCreate(1, sizeof(WeatherResult));
   WeatherResult result;
@@ -374,20 +393,27 @@ static void screenWeatherPoll(uint32_t now) {
       bry::textCopy(screenWeatherRemoteIp, sizeof(screenWeatherRemoteIp), result.remoteIp);
       screenWeatherStackFree = result.stackFreeBytes;
       screenWeatherStartHeap=result.startHeap;screenWeatherStartBlock=result.startBlock;screenWeatherEndHeap=result.endHeap;
-      if(result.valid&&!result.error[0])screenWeatherRetry.success(now,screenWeatherConfig["interval"]|900u);
-      else screenWeatherRetry.failed(now);
-      if (result.valid) {
-        screenWeather = result.value;
-        screenWeather.at = now;
-        screenWeatherStockCode = result.stockCode;
-        screenWeatherStockPending = true;
-        screenWeatherSentAt = 0;
-        screenWeatherSentSession = 0;
+      if(result.albumDeferred){
+        // Preserve cached data and its expiry. Requeue after album exit without
+        // charging a network failure or losing an explicit refresh request.
+        screenWeatherRefresh=true;
+        strcpy(screenWeatherStage,"album_deferred");
+      } else {
+        if(result.valid&&!result.error[0])screenWeatherRetry.success(now,screenWeatherConfig["interval"]|900u);
+        else screenWeatherRetry.failed(now);
+        if (result.valid) {
+          screenWeather = result.value;
+          screenWeather.at = now;
+          screenWeatherStockCode = result.stockCode;
+          screenWeatherStockPending = true;
+          screenWeatherSentAt = 0;
+          screenWeatherSentSession = 0;
+        }
+        screenWeatherError = result.error[0]
+                                 ? (result.valid ? "forecast_unavailable"
+                                                 : (result.tlsError==-0x7f00?"tls_allocation_failed":"request_or_response_failed"))
+                                 : "";
       }
-      screenWeatherError = result.error[0]
-                               ? (result.valid ? "forecast_unavailable"
-                                               : (result.tlsError==-0x7f00?"tls_allocation_failed":"request_or_response_failed"))
-                               : "";
       invalidateBusinessStatusCache();
     }
   }
@@ -412,6 +438,15 @@ static void screenWeatherPoll(uint32_t now) {
     }
   }
 #ifdef PHICOMM_G3_BLE_LAB
+  if(albumDeferred){
+    screenWeatherMemoryWaiting=false;
+    if(screenWeatherBusy || ((screenWeatherConfig["enabled"]|false)&&
+       screenWeatherRetry.due(now,screenWeatherRefresh)))
+      strcpy(screenWeatherStage,screenWeatherBusy?"album_draining":"album_deferred");
+    return;
+  }
+  if(!screenWeatherBusy && !strcmp(screenWeatherStage,"album_deferred"))
+    strcpy(screenWeatherStage,"idle");
   // Keep media/updates responsive. A due weather request owns a reversible
   // BLE pause reservation only until it starts or backs off.
   if(screenJpegBusy.load()||screenMediaOtaPreparing.load()||screenUploadBusy||
@@ -476,6 +511,9 @@ static void screenWeatherPoll(uint32_t now) {
   screenWeatherRetry.begin(now);++screenWeatherAttempts;
   screenWeatherRefresh = false;
   screenWeatherBusy = true;
+#ifdef PHICOMM_G3_BLE_LAB
+  screenWeatherCancel.store(false);
+#endif
   strcpy(screenWeatherStage, "request_queued");
   screenWeatherHttpStatus = screenWeatherTlsError = 0;
   screenWeatherVerifyFlags = 0;

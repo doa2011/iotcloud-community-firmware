@@ -25,6 +25,7 @@
           weather_reserved:tr('天气更新占用','Weather reserved'),
           low_heap:tr('可用内存不足','Insufficient free heap'),
           fragmented_heap:tr('连续内存块不足','Insufficient contiguous heap'),
+          low_memory_cooldown:tr('低内存回收后冷却','Low-memory recovery cooldown'),
           quiet_wait:tr('等待空闲稳定','Waiting for quiet interval'),
           allowed:tr('满足启动或运行条件','Admitted')
         }[s.admission_reason]||s.admission_reason||'—';
@@ -53,7 +54,8 @@
           tr('启动前 → 后','Before → after start')+': '+s.heap_before_start+' → '+s.heap_after_start+' B',
           tr('回收前 → 后','Before → after stop')+': '+s.heap_before_stop+' → '+s.heap_after_stop+' B',
           tr('Host 剩余栈','Host stack margin')+': '+s.host_stack_free+' B',
-          tr('天气等待 / 运行','Weather wait / busy')+': '+s.weather_wait+' / '+s.weather_busy
+          tr('天气等待 / 运行','Weather wait / busy')+': '+s.weather_wait+' / '+s.weather_busy,
+          tr('相册模式暂停天气请求','Album defers weather requests')+': '+s.weather_album_deferred
         ].join('\n');
       }
       async function refresh(){

@@ -32,7 +32,7 @@ a normal full backup is not automatically accepted by the experimental version.
 1. Boot the experimental ESP32 and check existing WebUI, HA, weather, album,
    MCU link and serial speed. Check free heap and largest free block before BLE.
 2. In Settings > Device, enable BLE lab. The Wi-Fi station must be connected
-   for >10 seconds, with at least 48 KiB internal free heap and a 16 KiB largest
+   for >10 seconds, with at least 44 KiB internal free heap and a 16 KiB largest
    block for initial public GATT lab startup (the initial experimental build
    used 64/32 KiB; the authorized SDK path retains those original limits). During transfers, OTA, weather TLS or low RAM,
    advertising and connections are paused. After initialization the controller
@@ -56,10 +56,25 @@ manual disable, sustained busy/low-memory conditions or a due weather request,
 the host and controller are stopped/deinitialized when possible. The permanent
 BTDM memory segment is not released; BLE must remain restartable in this boot.
 The main UART owner does not wait for controller init/deinit. After a quiet
-five-second interval BLE can restart, subject to the original DRAM thresholds.
+five-second interval BLE can restart, subject to the configured DRAM thresholds.
 Weather waits up to eight seconds for a BLE lifecycle transition, then backs
 off on timeout. Original weather allocation thresholds remain unchanged.
-A failed lifecycle stays failed until reboot. The normal G3 variant is unchanged.
+A failed lifecycle stays failed until reboot. After a low-memory reclaim,
+automatic retry waits 30 seconds plus the five-second stable interval.
+The 48 KiB admission cap prevented startup in a field sample of 47,996 B
+(25,600 B largest block); the 44 KiB lab admission allows that sample while
+the 18/8 KiB running reserve and 64/32 KiB SDK start budget are unchanged.
+The experimental ESP32 also suppresses new weather TLS work from a pending
+album START/WAKE through the MCU-confirmed album mode. An active weather
+worker observes a cancellation flag and unwinds at safe boundaries, not by
+force-deleting its FreeRTOS task. Cached weather retains its original expiry;
+after exit any due/canceled refresh resumes under the existing TLS limits.
+The existing MCU already owns Sense/album cache exclusivity. The normal G3
+variant does not change the weather admission behavior.
+
+相册模式下延迟天气联网请求，不停止传感器、HA 或相册传输，不改 MCU。
+退出相册自动恢复到期的天气请求。连接/握手已经开始时仍受原超时限制，
+不强制中断任务；低内存回收后等待 30 秒及 5 秒空闲稳定期再试。
 
 设备设置中的 BLE 与内存调度实验卡片新增：当前及历史最低可用 DRAM、最大
 连续块、可执行字地址内存、启动/回收次数、启停前后堆内存、Host 栈余量及天气

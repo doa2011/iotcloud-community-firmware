@@ -25,9 +25,9 @@ int main(){
   assert(!d.allow&&d.reason==Reason::Heap);
   d=lab.poll(1,true,true,false,false,55000,10240,false,g3memory::labLimits);
   assert(!d.allow&&d.reason==Reason::Block);
-  d=lab.poll(2,true,true,false,false,55000,20000,false,g3memory::labLimits);
+  d=lab.poll(2,true,true,false,false,47996,25600,false,g3memory::labLimits);
   assert(!d.allow&&d.reason==Reason::Quiet);
-  d=lab.poll(5002,true,true,false,false,55000,20000,false,g3memory::labLimits);
+  d=lab.poll(5002,true,true,false,false,47996,25600,false,g3memory::labLimits);
   assert(d.allow&&d.reason==Reason::Allowed);
   // Once allocation is underway use the run reserve, not the start gate.
   d=lab.poll(5003,true,true,false,false,30000,12000,true,g3memory::labLimits);
@@ -38,4 +38,13 @@ int main(){
   assert(!d.allow&&d.reclaim&&d.reason==Reason::Heap);
   d=lab.poll(5006,true,true,false,false,30000,7000,true,g3memory::labLimits);
   assert(!d.allow&&d.reclaim&&d.reason==Reason::Block);
+  d=lab.poll(5007,true,true,false,false,47996,25600,false,g3memory::labLimits);
+  assert(!d.allow&&!d.reclaim&&d.reason==Reason::Cooldown);
+  d=lab.poll(35005,true,true,false,false,47996,25600,false,g3memory::labLimits);
+  assert(!d.allow&&d.reason==Reason::Quiet);
+  d=lab.poll(40005,true,true,false,false,47996,25600,false,g3memory::labLimits);
+  assert(d.allow);
+  g3memory::Policy sdk;
+  d=sdk.poll(0,true,true,false,false,47996,25600,false,g3memory::sdkLimits);
+  assert(!d.allow&&d.reason==Reason::Heap);
 }
