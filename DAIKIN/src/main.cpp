@@ -244,14 +244,9 @@ static g3memory::Policy g3MemoryPolicy;
 static g3memory::Reason g3AdmissionReason=g3memory::Reason::Disabled;
 static size_t g3AdmissionHeap=0,g3AdmissionBlock=0;
 static g3memory::Limits g3SampledLimits=g3memory::labLimits;
+static bool g3CommandMemoryWaiting=false;
 static g3memory::Limits g3AdmissionLimits(){
-  if(g3sdk::selected())return g3memory::sdkLimits;
-#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
-  constexpr uint32_t caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_IRAM_8BIT;
-  return g3memory::labAdmissionLimits(heap_caps_get_free_size(caps),heap_caps_get_largest_free_block(caps));
-#else
-  return g3memory::labNoIramLimits;
-#endif
+  return g3sdk::selected()?g3memory::sdkLimits:g3memory::labLimits;
 }
 #endif
 #include "../../BRY88BBA15G/runtime.inc"
@@ -429,17 +424,61 @@ void setup(){
   ESP_ERROR_CHECK(esp_pm_configure(&power));
 #endif
 }
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+static bool g3CommandNeedsMemory(const char *bytes,size_t n){
+  size_t peak=20*1024,largest=8192;
+  ph_value root,action;
+  if(phv_parse(PH_WIRE_MSGPACK,bytes,n,&root)&&phv_get(&root,"action",&action)){
+    if(phv_equal_text(&action,"ble_lab.get")||phv_equal_text(&action,"ble_lab.set")||
+       phv_equal_text(&action,"mi_home.get")||phv_equal_text(&action,"status.get")||
+       phv_equal_text(&action,"config.get")||phv_equal_text(&action,"screen.link.get")){
+      peak=6*1024;largest=4096;
+    }else if(phv_equal_text(&action,"screen.media.get")||phv_equal_text(&action,"screen.album.mode.get")){
+      peak=14*1024;largest=8192;
+    }
+  }
+  constexpr uint32_t caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
+  return !g3memory::workloadFits(heap_caps_get_free_size(caps),
+      heap_caps_get_largest_free_block(caps),peak,largest);
+}
+#endif
 void loop(){
   uint32_t now=millis();
   pollLocalControls(now);
   if(!otaActive){pollSessions();pollLanPairing();}
   pollBusinessStatusCache(now);pollLanBusiness();
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+  // Snapshot queue publication before inspecting its immutable request.
+  // The HTTP and MQTT tasks cannot replace the body until their owner acks it.
+  const bool ownerWeb=webPending && webOperation!=5 && webOperation!=6;
+  const bool ownerMqtt=mqttQueued;
+  const bool needsMemory=(ownerWeb&&(webOperation==1||webOperation==2||
+      (webOperation==0&&g3CommandNeedsMemory(webBody.c_str(),webBody.length()))))||
+      (ownerMqtt&&g3CommandNeedsMemory(mqttPending,mqttReceived));
+  static uint32_t commandMemorySince=0;
+  const bool reserve=(ownerWeb||ownerMqtt)&&g3BleLabAllocated()&&(needsMemory||g3CommandMemoryWaiting);
+  if(reserve&&!g3CommandMemoryWaiting)commandMemorySince=millis();
+  g3CommandMemoryWaiting=reserve;
+  // Wait asynchronously: UART, BLE teardown and sensors continue to run.
+  // Do not execute a queued request if reclaim failed within the HTTP deadline.
+  const bool memoryTimeout=reserve&&uint32_t(millis()-commandMemorySince)>=7000;
+  const bool ownerWebReady=ownerWeb&&(!reserve||memoryTimeout);
+  const bool ownerMqttReady=ownerMqtt&&(!reserve||memoryTimeout);
+#endif
 #ifdef IOTCLOUD_BRY88_SCREEN
   if(webPending&&webOperation==5)screenJpegOwnerPoll();
   else if(webPending&&webOperation==6)screenMediaOtaPreparePoll();
   else
 #endif
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+  if(ownerWebReady){
+#else
   if(webPending){
+#endif
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+    if(memoryTimeout)webResult="{\"code\":\"busy\",\"message\":\"BLE memory reclaim timeout\"}";
+    else
+#endif
     if(webAuthRequired&&!localAuthContextValid(&webAuthContext)){
       webResult="{\"code\":\"unauthorized\"}";
 #ifdef IOTCLOUD_HUB
@@ -466,7 +505,18 @@ void loop(){
     webDone=true;
 #endif
     portEXIT_CRITICAL(&webMux);}
-  if(mqttQueued){String body(mqttPending,mqttReceived);bool sensor=mqttSensorCommand;portENTER_CRITICAL(&mqttMux);mqttQueued=false;portEXIT_CRITICAL(&mqttMux);if(!otaActive){if(sensor)sessionGrant(body);else if(!sessionGrant(body))publish(mqttRoot+"/result",execute(body),false);}}
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+  if(ownerMqttReady){
+#else
+  if(mqttQueued){
+#endif
+#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
+    if(memoryTimeout){portENTER_CRITICAL(&mqttMux);mqttQueued=false;portEXIT_CRITICAL(&mqttMux);
+      publish(mqttRoot+"/result",String("\x81\xa4" "code" "\xa4" "busy",11),false);}
+    else
+#endif
+    {String body(mqttPending,mqttReceived);bool sensor=mqttSensorCommand;portENTER_CRITICAL(&mqttMux);mqttQueued=false;portEXIT_CRITICAL(&mqttMux);if(!otaActive){if(sensor)sessionGrant(body);else if(!sessionGrant(body))publish(mqttRoot+"/result",execute(body),false);}}
+  }
   if(mqttOnline){mqttOnline=false;
     DynamicJsonDocument doc(1024);capabilities(doc.to<JsonObject>());String text;serializeWireMP(doc,text);publish(mqttRoot+"/capabilities",text);publish(mqttRoot+"/availability","online");
     String discoveryTopic=mqttRoot.substring(0,mqttRoot.indexOf("/daikin/"))+"/discovery/"+deviceId;
@@ -539,7 +589,7 @@ void loop(){
       uint32_t(bleNow-connectedSince)>10000;
   g3SampledLimits=g3AdmissionLimits();
   const auto decision=g3MemoryPolicy.poll(bleNow,g3BleLabRequested(),wifiStable,busy,
-      screenWeatherMemoryWaiting||screenWeatherBusy,freeHeap,largestBlock,g3BleLabAllocated(),g3SampledLimits);
+      screenWeatherMemoryWaiting||screenWeatherBusy,freeHeap,largestBlock,g3BleLabAllocated(),g3SampledLimits,g3CommandMemoryWaiting);
   g3AdmissionReason=decision.reason;g3AdmissionHeap=freeHeap;g3AdmissionBlock=largestBlock;
   g3BleLabPoll(decision.allow,decision.reclaim,sample);
 #endif

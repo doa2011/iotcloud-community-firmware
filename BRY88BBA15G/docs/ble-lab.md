@@ -32,7 +32,7 @@ a normal full backup is not automatically accepted by the experimental version.
 1. Boot the experimental ESP32 and check existing WebUI, HA, weather, album,
    MCU link and serial speed. Check free heap and largest free block before BLE.
 2. In Settings > Device, enable BLE lab. The Wi-Fi station must be connected
-   for >10 seconds, with at least 50 KiB internal free heap with dedicated IRAM available (60 KiB otherwise) and a 16 KiB largest
+   for >10 seconds, with at least 48 KiB internal free heap and a 16 KiB largest
    block for initial public GATT lab startup (the initial experimental build
    used 64/32 KiB; the authorized SDK path retains those original limits). During transfers, OTA, weather TLS or low RAM,
    advertising and connections are paused. After initialization the controller
@@ -63,18 +63,24 @@ A failed lifecycle stays failed until reboot. After a low-memory reclaim,
 automatic retry waits 30 seconds plus the five-second stable interval.
 The 44 KiB field experiment admitted the radio but observed 24 starts/stops,
 47,000 B before and 16,756 B after startup, and only 260 B historical minimum
-DRAM. Do not lower the running reserve. The public experiment now uses IDF
-4.4.7's NimBLE IRAM_8BIT preferred allocator, retaining the distinct DRAM
-admission counter. It uses a 4096-byte host stack (prior high-water margin
-7188 B), ATT MTU 64, and 2048-byte MQTT I/O buffers instead of 4608 B. Allocate the 4097 B command inbox only when MQTT is configured; local HTTP-only setups reclaim that static allocation.
-Arduino already uses four static Wi-Fi RX buffers by default; leave Wi-Fi
-unchanged. Require 50 KiB DRAM with >=16 KiB dedicated IRAM and a >=4 KiB
-IRAM block, otherwise 60 KiB; the 18/8 KiB running reserve and 64/32 KiB
-SDK start budget remain unchanged. After low-memory reclamation also require
-8 KiB more than the previous admission sample before retrying automatically.
-Manual disable resets this learned floor. The policy test replays the field
-data and a modeled memory workload; GitHub compilation and host tests do not
-emulate BLE radio or measure actual device memory.
+DRAM. Do not lower the running reserve. IDF 4.4.7 IRAM_8BIT requires single-core
+FreeRTOS; the public experiment preserves dual-core operation and internal DRAM
+allocation. It uses a 4096-byte host stack (prior high-water margin 7188 B),
+ATT MTU 64, one bond/CCCD slot and disables unused security/bond persistence
+and local scan duplication/flow-control in the read-only public lab.
+MQTT I/O buffers are 2048 B instead of 4608 B. Allocate the 4097 B command
+inbox only when MQTT is configured; local HTTP-only setups reclaim that static
+allocation. Arduino already uses four static Wi-Fi RX buffers by default;
+leave Wi-Fi unchanged. The 48/16 KiB lab start gate, 18/8 KiB running reserve
+and 64/32 KiB SDK gate protect byte-addressable DRAM.
+After low-memory reclamation require 8 KiB more than the previous admission
+sample before retrying automatically. Manual disable resets this learned floor.
+Large queued HTTP/MQTT commands reserve BLE memory before their temporary
+allocation if the available budget cannot leave an 8 KiB reserve;
+the owner waits asynchronously and returns busy if reclaim times out.
+Lightweight BLE diagnostics remain available. Host tests replay the field
+data and a modeled workload; GitHub compile and host tests do not emulate
+BLE radio or measure device memory.
 The experimental ESP32 also suppresses new weather TLS work from a pending
 album START/WAKE through the MCU-confirmed album mode. An active weather
 worker observes a cancellation flag and unwinds at safe boundaries, not by

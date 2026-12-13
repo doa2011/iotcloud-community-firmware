@@ -22,6 +22,7 @@
           disabled:tr('已关闭','Disabled'),
           wifi_not_stable:tr('等待 Wi-Fi 稳定','Waiting for stable Wi-Fi'),
           g3_busy:tr('G3 正在执行其他任务','G3 busy'),
+          command_memory_reserved:tr('命令执行预留内存','Command memory reserved'),
           weather_reserved:tr('天气更新占用','Weather reserved'),
           low_heap:tr('可用内存不足','Insufficient free heap'),
           fragmented_heap:tr('连续内存块不足','Insufficient contiguous heap'),
@@ -51,13 +52,13 @@
           tr('蓝牙动态内存已回收','BLE dynamic memory settled')+': '+s.memory_settled,
           tr('最低可用 RAM','Minimum free RAM')+': '+s.min_heap+' B',
           tr('可用 IRAM','Free IRAM')+': '+s.free_iram+' B',
-          ...(s.free_iram_byte===undefined?[]:[tr('可字节访问的独立 IRAM','Dedicated byte-accessible IRAM')+': '+s.free_iram_byte+' B',tr('IRAM 启动前 → 后','IRAM before → after start')+': '+s.iram_before_start+' → '+s.iram_after_start+' B']),
           tr('启动 / 回收次数','Starts / stops')+': '+s.starts+' / '+s.stops,
           tr('启动前 → 后','Before → after start')+': '+s.heap_before_start+' → '+s.heap_after_start+' B',
           tr('回收前 → 后','Before → after stop')+': '+s.heap_before_stop+' → '+s.heap_after_stop+' B',
           tr('Host 剩余栈','Host stack margin')+': '+s.host_stack_free+' B',
           tr('天气等待 / 运行','Weather wait / busy')+': '+s.weather_wait+' / '+s.weather_busy,
-          tr('相册模式暂停天气请求','Album defers weather requests')+': '+s.weather_album_deferred
+          tr('相册模式暂停天气请求','Album defers weather requests')+': '+s.weather_album_deferred,
+          tr('命令等待内存','Command memory wait')+': '+s.command_memory_wait
         ].join('\n');
       }
       async function refresh(){

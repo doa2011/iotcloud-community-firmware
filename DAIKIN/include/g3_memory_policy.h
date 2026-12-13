@@ -9,19 +9,22 @@ namespace g3memory {
 struct Limits {
   size_t startHeap,startBlock,runHeap,runBlock;
 };
-constexpr Limits labLimits={51200,16384,18432,8192};
-constexpr Limits labNoIramLimits={61440,24576,18432,8192};
-inline Limits labAdmissionLimits(size_t iram,size_t iramBlock){
-  return iram>=16384&&iramBlock>=4096?labLimits:labNoIramLimits;
+constexpr Limits labLimits={49152,16384,18432,8192};
+// Protect the short-lived allocation peak before executing a general request.
+// A light diagnostics read uses <= 6 KiB; a large command can need >16 KiB.
+constexpr size_t temporaryReserve=8192;
+inline bool workloadFits(size_t heap,size_t block,size_t peak,size_t largest){
+  return heap>=peak&&heap-peak>=temporaryReserve&&block>=largest;
 }
 constexpr Limits sdkLimits={65536,32768,24576,16384};
-enum class Reason : uint8_t { Disabled, Wifi, Busy, Weather, Heap, Block, Quiet, Cooldown, Headroom, Allowed };
+enum class Reason : uint8_t { Disabled, Wifi, Busy, Weather, Workload, Heap, Block, Quiet, Cooldown, Headroom, Allowed };
 inline const char *reasonName(Reason r){
   switch(r){
     case Reason::Disabled:return "disabled";
     case Reason::Wifi:return "wifi_not_stable";
     case Reason::Busy:return "g3_busy";
     case Reason::Weather:return "weather_reserved";
+    case Reason::Workload:return "command_memory_reserved";
     case Reason::Heap:return "low_heap";
     case Reason::Block:return "fragmented_heap";
     case Reason::Quiet:return "quiet_wait";
@@ -43,7 +46,7 @@ struct Policy {
   }
   struct Decision { bool allow, reclaim; Reason reason; };
   Decision poll(uint32_t now,bool enabled,bool wifi,bool heavy,bool weather,
-                size_t heap,size_t block,bool running,Limits limits=sdkLimits) {
+                size_t heap,size_t block,bool running,Limits limits=sdkLimits,bool workload=false) {
     const bool lowHeap=heap<(running?limits.runHeap:limits.startHeap);
     const bool lowBlock=block<(running?limits.runBlock:limits.startBlock);
     const bool low=lowHeap||lowBlock;
@@ -57,14 +60,14 @@ struct Policy {
         if(floor>retryFloor)retryFloor=floor;
       }
     }
-    const bool pause=!enabled||!wifi||heavy||weather||low;
+    const bool pause=!enabled||!wifi||heavy||weather||workload||low;
     if(pause) {
       quiet=false;
       if(!blocked){blocked=true;blockedAt=now;}
-      const bool reclaim=!enabled||weather||(running&&low)||
+      const bool reclaim=!enabled||weather||workload||(running&&low)||
         uint32_t(now-blockedAt)>=reclaimMs;
       const Reason r=!enabled?Reason::Disabled:!wifi?Reason::Wifi:
-        weather?Reason::Weather:heavy?Reason::Busy:lowHeap?Reason::Heap:Reason::Block;
+        weather?Reason::Weather:workload?Reason::Workload:heavy?Reason::Busy:lowHeap?Reason::Heap:Reason::Block;
       return {false,reclaim,r};
     }
     blocked=false;

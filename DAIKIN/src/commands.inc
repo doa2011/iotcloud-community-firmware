@@ -468,11 +468,7 @@ static String execute(const String &body,bool binary=true){
       data["memory_settled"]=g3BleLabMemorySettled();
       data["min_heap"]=heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
       data["free_iram"]=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_EXEC|MALLOC_CAP_32BIT);
-#ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY
-      data["free_iram_byte"]=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_IRAM_8BIT);
-      data["iram_before_start"]=g3BleLabIramBeforeStart();
-      data["iram_after_start"]=g3BleLabIramAfterStart();
-#endif
+      data["command_memory_wait"]=g3CommandMemoryWaiting;
       data["lifecycle"]=g3BleLabLifecycle();
       data["starts"]=g3BleLabStarts();data["stops"]=g3BleLabStops();
       data["heap_before_start"]=g3BleLabHeapBeforeStart();data["heap_after_start"]=g3BleLabHeapAfterStart();

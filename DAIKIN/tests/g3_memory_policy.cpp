@@ -31,16 +31,20 @@ int main(){
     auto d=poll(t,48916,23552,false);
     assert(!d.allow&&d.reason==Reason::Heap); // exact failed field admission
   }
-  // Dedicated IRAM is budgeted separately; lack of it raises the DRAM gate.
-  assert(g3memory::labAdmissionLimits(16383,8192).startHeap==61440);
-  assert(g3memory::labAdmissionLimits(50000,4095).startHeap==61440);
-  assert(g3memory::labAdmissionLimits(16384,4096).startHeap==51200);
+  // The original 260-byte peak cannot be accepted as a normal workload.
+  assert(!g3memory::workloadFits(16756,10000,20*1024,8192));
+  assert(g3memory::workloadFits(24000,10000,6*1024,4096));
+  assert(!g3memory::workloadFits(24000,10000,20*1024,8192));
+  assert(!g3memory::workloadFits(40000,4095,6*1024,4096));
+  g3memory::Policy command;
+  auto reserved=command.poll(0,true,true,false,false,24000,10000,true,g3memory::labLimits,true);
+  assert(!reserved.allow&&reserved.reclaim&&reserved.reason==Reason::Workload);
   assert(poll(900000,54800,23552,false).reason==Reason::Quiet);
   assert(poll(905000,54800,23552,false).allow);
-  // Simulated improved startup: a 20 KiB debit and 10 KiB transient status pool.
+  // Simulated improved startup: a 24 KiB debit and 6 KiB lightweight request.
   // This is a modeled workload, not a hardware measurement.
   for(uint32_t t=905001;t<906000;++t){
-    const size_t heap=54800-20480-(t%2?10240:0);
+    const size_t heap=54800-24576-(t%2?6144:0);
     auto d=poll(t,heap,12000,true);
     assert(d.allow&&!d.reclaim);
   }
