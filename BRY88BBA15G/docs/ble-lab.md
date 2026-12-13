@@ -47,3 +47,22 @@ a normal full backup is not automatically accepted by the experimental version.
    heap. Disable BLE; restart; confirm BLE remains off.
 
 本阶段只做本地广播和只读 GATT 数据验证，不能在米家 APP 添加设备。
+
+## Memory scheduling experiment / 内存调度实验
+
+The next experimental build adds an asynchronous BLE lifecycle worker. On
+manual disable, sustained busy/low-memory conditions or a due weather request,
+the host and controller are stopped/deinitialized when possible. The permanent
+BTDM memory segment is not released; BLE must remain restartable in this boot.
+The main UART owner does not wait for controller init/deinit. After a quiet
+five-second interval BLE can restart, subject to the original DRAM thresholds.
+Weather waits up to eight seconds for a BLE lifecycle transition, then backs
+off on timeout. Original weather allocation thresholds remain unchanged.
+A failed lifecycle stays failed until reboot. The normal G3 variant is unchanged.
+
+设备设置中的 BLE 与内存调度实验卡片新增：当前及历史最低可用 DRAM、最大
+连续块、可执行字地址内存、启动/回收次数、启停前后堆内存、Host 栈余量及天气
+等待状态。启停差值是异步任务内采样，不等于整个系统的净回收量；任务栈在
+Idle 回收后可能继续释放。关闭 BLE 或天气更新后应核实可用内存恢复、BLE
+可重新广播、相册速率及 HA/MQTT 连接，反复测试启停至少 20 次。生命周期
+失败后需重启（保留原有配置）；不可认为释放了不可逆的整段 BTDM 内存。

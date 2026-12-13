@@ -444,6 +444,14 @@ static String execute(const String &body,bool binary=true){
       data["advertising"]=g3BleLabAdvertising();data["error"]=g3BleLabError();
       data["free_heap"]=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
       data["largest_block"]=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+      data["min_heap"]=heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+      data["free_iram"]=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_EXEC|MALLOC_CAP_32BIT);
+      data["lifecycle"]=g3BleLabLifecycle();
+      data["starts"]=g3BleLabStarts();data["stops"]=g3BleLabStops();
+      data["heap_before_start"]=g3BleLabHeapBeforeStart();data["heap_after_start"]=g3BleLabHeapAfterStart();
+      data["heap_before_stop"]=g3BleLabHeapBeforeStop();data["heap_after_stop"]=g3BleLabHeapAfterStop();
+      data["host_stack_free"]=g3BleLabHostStackFree();
+      data["weather_wait"]=screenWeatherMemoryWaiting;data["weather_busy"]=screenWeatherBusy;
       data["mi_home_pairing"]=false;
     }
 #endif

@@ -231,6 +231,11 @@ static void startWifi(){
 #ifdef IOTCLOUD_BRY88_SCREEN
 static bool g3OnlineBusy=false;
 static std::atomic<bool> screenJpegBusy{false}, screenMediaOtaPreparing{false};
+#ifdef PHICOMM_G3_BLE_LAB
+#include "ble_lab/g3_ble_lab.h"
+#include "../include/g3_memory_policy.h"
+static g3memory::Policy g3MemoryPolicy;
+#endif
 #include "../../BRY88BBA15G/runtime.inc"
 #include "../../BRY88BBA15G/screen_services.inc"
 #else
@@ -242,9 +247,6 @@ static std::atomic<bool> screenJpegBusy{false}, screenMediaOtaPreparing{false};
 #ifdef IOTCLOUD_BRY88_SCREEN
 static const char *g3OnlineCommand(const String &,JsonObjectConst,JsonObject);
 static void g3OnlinePoll();
-#endif
-#ifdef PHICOMM_G3_BLE_LAB
-#include "ble_lab/g3_ble_lab.h"
 #endif
 #include "commands.inc"
 #include "http.inc"
@@ -461,8 +463,7 @@ void loop(){
      batteryStatus["battery"].as<unsigned>()<=100)
     battery=batteryStatus["battery"].as<float>();
   const auto caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
-  const bool heapOK=heap_caps_get_free_size(caps)>=(g3BleLabReady()?24576:65536) &&
-      heap_caps_get_largest_free_block(caps)>=(g3BleLabReady()?16384:32768);
+  const size_t freeHeap=heap_caps_get_free_size(caps),largestBlock=heap_caps_get_largest_free_block(caps);
   const bool busy=otaActive||g3OnlineBusy||screenUploadBusy||screenImage.active||
       screenFontBusy()||screenWallpaper.active||screenWallpaper.pending||
       screenWeatherBusy||screenJpegBusy.load()||screenMediaOtaPreparing.load()||
@@ -470,7 +471,9 @@ void loop(){
       screenPowerPhase.load()!=POWER_IDLE||rebootAt;
   const bool wifiStable=WiFi.status()==WL_CONNECTED&&connectedSince&&
       uint32_t(bleNow-connectedSince)>10000;
-  g3BleLabPoll(!busy&&heapOK&&wifiStable,
+  const auto decision=g3MemoryPolicy.poll(bleNow,g3BleLabRequested(),wifiStable,busy,
+      screenWeatherMemoryWaiting||screenWeatherBusy,freeHeap,largestBlock,g3BleLabReady());
+  g3BleLabPoll(decision.allow,decision.reclaim,
       g3ble::encode(fresh(TEMPERATURE),fresh(HUMIDITY),fresh(CO2),battery));
 #endif
   // UART publications invalidate status near the end of this iteration.

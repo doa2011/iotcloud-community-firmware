@@ -313,6 +313,8 @@ jobs:
           mkdir -p build
           c++ -std=c++11 -Wall -Wextra -Werror -IDAIKIN/include DAIKIN/tests/g3_ble_sample.cpp -o build/g3-ble-sample
           build/g3-ble-sample
+          c++ -std=c++11 -Wall -Wextra -Werror -IDAIKIN/include DAIKIN/tests/g3_memory_policy.cpp -o build/g3-memory-policy
+          build/g3-memory-policy
           node --check DAIKIN/web/g3_ble_lab.js
       - name: Install build dependencies
         run: |

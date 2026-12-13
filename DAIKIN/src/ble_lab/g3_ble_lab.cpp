@@ -3,6 +3,7 @@
 #include <atomic>
 #include <string.h>
 #include "esp_bt.h"
+#include "esp_heap_caps.h"
 #include "esp_nimble_hci.h"
 #include "host/ble_hs.h"
 #include "host/util/util.h"
@@ -23,7 +24,13 @@ namespace {
 std::atomic<bool> desired{false}, ready{false}, permitted{false};
 std::atomic<int> failure{0};
 std::atomic<uint16_t> peer{BLE_HS_CONN_HANDLE_NONE};
-bool attempted=false;
+enum class Life : uint8_t { Off, Starting, Running, Stopping, Failed };
+std::atomic<Life> life{Life::Off};
+std::atomic<bool> hostExited{true}, advertising{false};
+std::atomic<unsigned> starts{0}, stops{0}, beforeStart{0}, afterStart{0},
+  beforeStop{0}, afterStop{0}, hostStackFree{0};
+constexpr uint32_t byteCaps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
+unsigned byteHeap(){return heap_caps_get_free_size(byteCaps);}
 uint8_t ownAddress=0;
 portMUX_TYPE sampleMux=portMUX_INITIALIZER_UNLOCKED;
 g3ble::Sample current={{1,0,0,0,0,0,0,0,0}};
@@ -53,40 +60,92 @@ const ble_gatt_svc_def services[]={
 };
 int gapEvent(ble_gap_event *event, void *) {
   if(event->type==BLE_GAP_EVENT_CONNECT && event->connect.status==0)
-    peer=event->connect.conn_handle;
+    {peer=event->connect.conn_handle;advertising=false;}
+  if(event->type==BLE_GAP_EVENT_ADV_COMPLETE)advertising=false;
   if(event->type==BLE_GAP_EVENT_DISCONNECT)peer=BLE_HS_CONN_HANDLE_NONE;
   return 0;
 }
-void reset(int) { ready=false;peer=BLE_HS_CONN_HANDLE_NONE; }
+void reset(int) { ready=false;advertising=false;peer=BLE_HS_CONN_HANDLE_NONE; }
 void sync() {
   if(ble_hs_util_ensure_addr(0)!=0 || ble_hs_id_infer_auto(0,&ownAddress)!=0) {
     failure=-1;return;
   }
   ready=true;
 }
-void host(void *) { nimble_port_run();nimble_port_freertos_deinit(); }
+void host(void *) {
+  // Own this task explicitly, so startup failures and exit are observable.
+  nimble_port_run();
+  hostStackFree=uxTaskGetStackHighWaterMark(nullptr);
+  ready=false;advertising=false;hostExited=true;
+  vTaskDelete(nullptr);
+}
 int begin() {
-  // Single attempt per boot. No destructive reinitialisation on failure.
+  ready=false;advertising=false;peer=BLE_HS_CONN_HANDLE_NONE;
   esp_bt_controller_config_t config=BT_CONTROLLER_INIT_CONFIG_DEFAULT();
   esp_err_t rc=esp_bt_controller_init(&config);
   if(rc!=ESP_OK)return rc;
   rc=esp_bt_controller_enable(ESP_BT_MODE_BLE);
-  if(rc!=ESP_OK)return rc;
+  if(rc!=ESP_OK){esp_bt_controller_deinit();return rc;}
   rc=esp_nimble_hci_init();
-  if(rc!=ESP_OK)return rc;
+  if(rc!=ESP_OK){esp_bt_controller_disable();esp_bt_controller_deinit();return rc;}
   nimble_port_init();
   ble_hs_cfg.sync_cb=sync;
   ble_hs_cfg.reset_cb=reset;
   ble_svc_gap_init();ble_svc_gatt_init();
-  if(int result=ble_svc_gap_device_name_set(name))return result;
-  if(int result=ble_gatts_count_cfg(services))return result;
-  if(int result=ble_gatts_add_svcs(services))return result;
-  nimble_port_freertos_init(host);
-  return 0;
+  int result=ble_svc_gap_device_name_set(name);
+  if(!result)result=ble_gatts_count_cfg(services);
+  if(!result)result=ble_gatts_add_svcs(services);
+  if(!result){
+    hostExited=false;
+    if(xTaskCreate(host,"g3-ble-host",CONFIG_BT_NIMBLE_TASK_STACK_SIZE,
+        nullptr,configMAX_PRIORITIES-4,nullptr)==pdPASS)return 0;
+    hostExited=true;result=ESP_ERR_NO_MEM;
+  }
+  nimble_port_deinit();
+  esp_nimble_hci_and_controller_deinit();
+  return result;
+}
+// Never release the permanent BTDM memory region: BLE must be restartable
+// within this boot. The APIs below reclaim only deinitializable resources.
+int shutdown() {
+  const int result=nimble_port_stop();
+  if(result)return result;
+  for(unsigned i=0;!hostExited&&i<200;++i)vTaskDelay(pdMS_TO_TICKS(10));
+  if(!hostExited)return ESP_ERR_TIMEOUT;
+  nimble_port_deinit();
+  return esp_nimble_hci_and_controller_deinit();
+}
+void lifecycleWorker(void *){
+  const bool start=life==Life::Starting;
+  if(start){
+    beforeStart=byteHeap();
+    const int rc=begin();
+    if(rc)failure=rc;
+    afterStart=byteHeap();
+    if(!rc){++starts;life=Life::Running;}
+    else life=Life::Failed;
+  }else{
+    beforeStop=byteHeap();
+    const int rc=shutdown();
+    ready=false;advertising=false;
+    if(rc)failure=rc;afterStop=byteHeap();
+    if(!rc){++stops;life=failure?Life::Failed:Life::Off;}
+    else life=Life::Failed;
+  }
+  // No lifecycle calls after publication; the idle task reclaims this stack.
+  vTaskDelete(nullptr);
+}
+bool schedule(Life transition){
+  life=transition;
+  if(xTaskCreate(lifecycleWorker,"g3-ble-life",4096,nullptr,2,nullptr)==pdPASS)
+    return true;
+  life=transition==Life::Starting?Life::Off:Life::Running;
+  return false; // retry after the poll interval; weather keeps its reservation
 }
 void stop() {
   if(!ready)return;
   if(ble_gap_adv_active())ble_gap_adv_stop();
+  advertising=false;
   auto connected=peer.load();
   if(connected!=BLE_HS_CONN_HANDLE_NONE)
     ble_gap_terminate(connected,BLE_ERR_REM_USER_CONN_TERM);
@@ -107,29 +166,54 @@ void advertise() {
   params.conn_mode=BLE_GAP_CONN_MODE_UND;params.disc_mode=BLE_GAP_DISC_MODE_GEN;
   params.itvl_min=800;params.itvl_max=960;
   rc=ble_gap_adv_start(ownAddress,nullptr,BLE_HS_FOREVER,&params,gapEvent,nullptr);
-  if(rc!=0)failure=rc;
+  if(rc!=0)failure=rc;else advertising=true;
 }
 }
 bool g3BleLabEnable(bool enabled) {
   if(enabled&&failure)return false;
   desired=enabled;
-  if(!enabled){permitted=false;stop();}
+  if(!enabled)permitted=false;
   return true;
 }
-void g3BleLabPoll(bool allowed,const g3ble::Sample &snapshot) {
+void g3BleLabPoll(bool allowed,bool reclaim,const g3ble::Sample &snapshot) {
   portENTER_CRITICAL(&sampleMux);current=snapshot;portEXIT_CRITICAL(&sampleMux);
   permitted=allowed&&desired;
-  // Avoid repeated host commands on every 10 ms application loop.
   static uint32_t lastPoll=0;
   const uint32_t now=xTaskGetTickCount();
   if(now-lastPoll<pdMS_TO_TICKS(100))return;
   lastPoll=now;
-  if(!permitted){if(ready&&(ble_gap_adv_active()||peer!=BLE_HS_CONN_HANDLE_NONE))stop();return;}
-  if(!attempted){attempted=true;failure=begin();}
-  if(!failure)advertise();
+  const auto state=life.load();
+  if(state==Life::Starting||state==Life::Stopping||state==Life::Failed)return;
+  if(!permitted||failure){
+    permitted=false;
+    if(state==Life::Running){
+      stop();
+      if(reclaim||!desired||failure)schedule(Life::Stopping);
+    }
+    return;
+  }
+  if(state==Life::Off){schedule(Life::Starting);return;}
+  if(ready)advertise();
 }
 bool g3BleLabRequested(){return desired;}
-bool g3BleLabReady(){return ready;}
-bool g3BleLabAdvertising(){return ready&&ble_gap_adv_active();}
+bool g3BleLabReady(){return life==Life::Running&&ready;}
+bool g3BleLabAdvertising(){return life==Life::Running&&advertising;}
+bool g3BleLabMemorySettled(){return life==Life::Off||life==Life::Failed;}
+const char *g3BleLabLifecycle(){
+  switch(life.load()){
+    case Life::Off:return "off";
+    case Life::Starting:return "starting";
+    case Life::Running:return "running";
+    case Life::Stopping:return "stopping";
+    default:return "failed";
+  }
+}
 int g3BleLabError(){return failure;}
+unsigned g3BleLabStarts(){return starts;}
+unsigned g3BleLabStops(){return stops;}
+unsigned g3BleLabHeapBeforeStart(){return beforeStart;}
+unsigned g3BleLabHeapAfterStart(){return afterStart;}
+unsigned g3BleLabHeapBeforeStop(){return beforeStop;}
+unsigned g3BleLabHeapAfterStop(){return afterStop;}
+unsigned g3BleLabHostStackFree(){return hostStackFree;}
 #endif

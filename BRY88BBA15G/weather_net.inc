@@ -28,6 +28,10 @@ struct WeatherResult {
 };
 static QueueHandle_t screenWeatherResults = nullptr;
 static bool screenWeatherBusy = false, screenWeatherRefresh = false;
+#ifdef PHICOMM_G3_BLE_LAB
+static bool screenWeatherMemoryWaiting = false;
+static uint32_t screenWeatherMemorySince = 0;
+#endif
 static WeatherRetry screenWeatherRetry;
 static uint32_t screenWeatherAttempts=0,screenWeatherStartHeap=0,screenWeatherStartBlock=0,screenWeatherEndHeap=0;
 static uint32_t screenWeatherGeneration = 1,
@@ -407,12 +411,43 @@ static void screenWeatherPoll(uint32_t now) {
       screenWeatherSentAt = now;
     }
   }
+#ifdef PHICOMM_G3_BLE_LAB
+  // Keep media/updates responsive. A due weather request owns a reversible
+  // BLE pause reservation only until it starts or backs off.
+  if(screenJpegBusy.load()||screenMediaOtaPreparing.load()||screenUploadBusy||
+     screenOtaPowerLeaseActive()){
+    screenWeatherMemoryWaiting=false;return;
+  }
+#endif
   if (g3OnlineBusy || screenWeatherBusy || screenSyncStep || screenPowerPhase.load() != POWER_IDLE || screenImage.active || screenLayoutUpload.active() ||
       screenFontBusy() || screenWallpaper.active || screenWallpaper.pending ||
       !(screenWeatherConfig["enabled"] | false) ||
-      WiFi.status() != WL_CONNECTED || time(nullptr) < 1700000000)
+      WiFi.status() != WL_CONNECTED || time(nullptr) < 1700000000) {
+#ifdef PHICOMM_G3_BLE_LAB
+    screenWeatherMemoryWaiting=false;
+#endif
     return;
-  if (!screenWeatherRetry.due(now,screenWeatherRefresh)) return;
+  }
+  if (!screenWeatherRetry.due(now,screenWeatherRefresh)) {
+#ifdef PHICOMM_G3_BLE_LAB
+    screenWeatherMemoryWaiting=false;
+#endif
+    return;
+  }
+#ifdef PHICOMM_G3_BLE_LAB
+  if(!g3BleLabMemorySettled()){
+    if(!screenWeatherMemoryWaiting){
+      screenWeatherMemoryWaiting=true;screenWeatherMemorySince=now;
+    }
+    strcpy(screenWeatherStage,"ble_memory_wait");
+    if(uint32_t(now-screenWeatherMemorySince)<8000)return;
+    screenWeatherMemoryWaiting=false;
+    screenWeatherError="ble_memory_timeout";
+    screenWeatherRetry.failed(now);screenWeatherRefresh=false;return;
+  }
+  // BLE is off; original byte-addressable admission guard still applies.
+  screenWeatherMemoryWaiting=false;
+#endif
   const size_t byteHeap=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
       byteBlock=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
   if (!screenWeatherResults || !WeatherRetry::memoryReady(byteHeap,byteBlock,
