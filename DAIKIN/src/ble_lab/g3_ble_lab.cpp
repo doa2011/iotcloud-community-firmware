@@ -27,6 +27,10 @@ std::atomic<int> failure{0};
 std::atomic<uint16_t> peer{BLE_HS_CONN_HANDLE_NONE};
 enum class Life : uint8_t { Off, Starting, Running, Stopping, Failed };
 std::atomic<Life> life{Life::Off};
+std::atomic<bool> memorySettled{true};
+// Classic-only reservation is not needed by any experimental build.
+int classicRelease=ESP_ERR_INVALID_STATE;
+unsigned classicBefore=0,classicAfter=0,classicBlockBefore=0,classicBlockAfter=0;
 std::atomic<bool> hostExited{true}, advertising{false};
 std::atomic<unsigned> starts{0}, stops{0}, beforeStart{0}, afterStart{0},
   beforeStop{0}, afterStop{0}, hostStackFree{0};
@@ -124,23 +128,28 @@ void lifecycleWorker(void *){
     if(rc)failure=rc;
     afterStart=byteHeap();
     if(!rc){++starts;life=Life::Running;}
-    else life=Life::Failed;
+    else {
+      memorySettled=(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE&&hostExited);
+      life=Life::Failed;
+    }
   }else{
     beforeStop=byteHeap();
     const int rc=shutdown();
     ready=false;advertising=false;
     if(rc)failure=rc;afterStop=byteHeap();
-    if(!rc){++stops;life=failure?Life::Failed:Life::Off;}
-    else life=Life::Failed;
+    if(!rc){++stops;memorySettled=true;life=failure?Life::Failed:Life::Off;}
+    else {memorySettled=false;life=Life::Failed;}
   }
   // No lifecycle calls after publication; the idle task reclaims this stack.
   vTaskDelete(nullptr);
 }
 bool schedule(Life transition){
   life=transition;
+  if(transition==Life::Starting)memorySettled=false;
   if(xTaskCreate(lifecycleWorker,"g3-ble-life",4096,nullptr,2,nullptr)==pdPASS)
     return true;
   life=transition==Life::Starting?Life::Off:Life::Running;
+  if(transition==Life::Starting)memorySettled=true;
   return false; // retry after the poll interval; weather keeps its reservation
 }
 void stop() {
@@ -169,6 +178,23 @@ void advertise() {
   rc=ble_gap_adv_start(ownAddress,nullptr,BLE_HS_FOREVER,&params,gapEvent,nullptr);
   if(rc!=0)failure=rc;else advertising=true;
 }
+}
+// Called once at setup, before Wi-Fi allocates its buffers. Keep BLE/BTDM
+// shared memory intact so the BLE controller remains restartable this boot.
+void g3BleLabReleaseClassicMemory(){
+  classicBefore=byteHeap();classicBlockBefore=heap_caps_get_largest_free_block(byteCaps);
+  if(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE)
+    classicRelease=esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
+  classicAfter=byteHeap();classicBlockAfter=heap_caps_get_largest_free_block(byteCaps);
+}
+int g3BleLabClassicReleaseResult(){return classicRelease;}
+unsigned g3BleLabClassicHeapBefore(){return classicBefore;}
+unsigned g3BleLabClassicHeapAfter(){return classicAfter;}
+unsigned g3BleLabClassicBlockBefore(){return classicBlockBefore;}
+unsigned g3BleLabClassicBlockAfter(){return classicBlockAfter;}
+bool g3BleLabAllocated(){
+  if(g3sdk::selected())return !g3sdk::status().settled;
+  return !memorySettled;
 }
 bool g3BleLabEnable(bool enabled) {
   if(g3sdk::selected())return g3sdk::enable(enabled);
@@ -202,7 +228,7 @@ void g3BleLabPoll(bool allowed,bool reclaim,const g3miot::Snapshot &snapshot) {
 bool g3BleLabRequested(){return g3sdk::selected()?g3sdk::requested():desired.load();}
 bool g3BleLabReady(){return g3sdk::selected()?g3sdk::status().life==g3miot::Life::Running:life==Life::Running&&ready;}
 bool g3BleLabAdvertising(){return g3sdk::selected()?g3sdk::status().advertising:life==Life::Running&&advertising;}
-bool g3BleLabMemorySettled(){return g3sdk::selected()?g3sdk::status().settled:life==Life::Off||life==Life::Failed;}
+bool g3BleLabMemorySettled(){return g3sdk::selected()?g3sdk::status().settled:memorySettled.load();}
 const char *g3BleLabLifecycle(){
   if(g3sdk::selected()){
     switch(g3sdk::status().life){

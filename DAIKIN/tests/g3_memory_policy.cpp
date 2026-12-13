@@ -17,4 +17,25 @@ int main(){
   check(11505,true,true,false,false,20000,20000,true,false,true);
   check(11506,false,true,false,false,100000,40000,true,false,true);
   check(11507,true,true,false,false,100000,20000,false,false,false);
+
+  // Real user's observed numbers must NOT admit an unproven startup.
+  g3memory::Policy lab;
+  using g3memory::Reason;
+  auto d=lab.poll(0,true,true,false,false,31996,10240,false,g3memory::labLimits);
+  assert(!d.allow&&d.reason==Reason::Heap);
+  d=lab.poll(1,true,true,false,false,55000,10240,false,g3memory::labLimits);
+  assert(!d.allow&&d.reason==Reason::Block);
+  d=lab.poll(2,true,true,false,false,55000,20000,false,g3memory::labLimits);
+  assert(!d.allow&&d.reason==Reason::Quiet);
+  d=lab.poll(5002,true,true,false,false,55000,20000,false,g3memory::labLimits);
+  assert(d.allow&&d.reason==Reason::Allowed);
+  // Once allocation is underway use the run reserve, not the start gate.
+  d=lab.poll(5003,true,true,false,false,30000,12000,true,g3memory::labLimits);
+  assert(d.allow&&!d.reclaim);
+  d=lab.poll(5004,true,true,false,true,30000,12000,true,g3memory::labLimits);
+  assert(!d.allow&&d.reclaim&&d.reason==Reason::Weather);
+  d=lab.poll(5005,true,true,false,false,17000,12000,true,g3memory::labLimits);
+  assert(!d.allow&&d.reclaim&&d.reason==Reason::Heap);
+  d=lab.poll(5006,true,true,false,false,30000,7000,true,g3memory::labLimits);
+  assert(!d.allow&&d.reclaim&&d.reason==Reason::Block);
 }

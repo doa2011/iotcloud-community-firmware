@@ -236,6 +236,11 @@ static std::atomic<bool> screenJpegBusy{false}, screenMediaOtaPreparing{false};
 #include "../include/g3_memory_policy.h"
 #include "../include/g3_miot_product.h"
 static g3memory::Policy g3MemoryPolicy;
+static g3memory::Reason g3AdmissionReason=g3memory::Reason::Disabled;
+static size_t g3AdmissionHeap=0,g3AdmissionBlock=0;
+static g3memory::Limits g3AdmissionLimits(){
+  return g3sdk::selected()?g3memory::sdkLimits:g3memory::labLimits;
+}
 #endif
 #include "../../BRY88BBA15G/runtime.inc"
 #include "../../BRY88BBA15G/screen_services.inc"
@@ -327,6 +332,9 @@ static void pollLocalControls(uint32_t now){
 }
 void setup(){
   Serial.begin(115200);
+#ifdef PHICOMM_G3_BLE_LAB
+  g3BleLabReleaseClassicMemory();
+#endif
   businessReadSnapshot.begin();
   if(!prefs.begin(
 #ifdef IOTCLOUD_BRY88_SCREEN
@@ -515,7 +523,8 @@ void loop(){
   const bool wifiStable=WiFi.status()==WL_CONNECTED&&connectedSince&&
       uint32_t(bleNow-connectedSince)>10000;
   const auto decision=g3MemoryPolicy.poll(bleNow,g3BleLabRequested(),wifiStable,busy,
-      screenWeatherMemoryWaiting||screenWeatherBusy,freeHeap,largestBlock,g3BleLabReady());
+      screenWeatherMemoryWaiting||screenWeatherBusy,freeHeap,largestBlock,g3BleLabAllocated(),g3AdmissionLimits());
+  g3AdmissionReason=decision.reason;g3AdmissionHeap=freeHeap;g3AdmissionBlock=largestBlock;
   g3BleLabPoll(decision.allow,decision.reclaim,sample);
 #endif
   // UART publications invalidate status near the end of this iteration.

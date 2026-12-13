@@ -18,6 +18,16 @@
       const note = h('p',{},tr('仅限自有设备测试。启用后附近设备可读取传感器；重启关闭，不支持米家绑定。','Local test only. Nearby clients can read sensor data when enabled. Off after reboot; no Mi Home pairing.'));
       let enabled = false;
       function render(s) {
+        const reason = {
+          disabled:tr('已关闭','Disabled'),
+          wifi_not_stable:tr('等待 Wi-Fi 稳定','Waiting for stable Wi-Fi'),
+          g3_busy:tr('G3 正在执行其他任务','G3 busy'),
+          weather_reserved:tr('天气更新占用','Weather reserved'),
+          low_heap:tr('可用内存不足','Insufficient free heap'),
+          fragmented_heap:tr('连续内存块不足','Insufficient contiguous heap'),
+          quiet_wait:tr('等待空闲稳定','Waiting for quiet interval'),
+          allowed:tr('满足启动或运行条件','Admitted')
+        }[s.admission_reason]||s.admission_reason||'—';
         enabled = !!s.enabled;
         toggle.textContent=enabled?tr('停用','Disable'):tr('启用','Enable');
         summary.textContent=[
@@ -29,6 +39,14 @@
         ].join(' · ');
         details.textContent=[
           tr('生命周期','Lifecycle')+': '+s.lifecycle,
+          tr('调度状态','Admission')+': '+reason,
+          tr('调度采样：可用 / 最大块','Admission sample: free / largest')+': '+s.admission_heap+' / '+s.admission_block+' B',
+          tr('启动门槛：可用 / 最大块','Start minimum: free / largest')+': '+s.start_heap+' / '+s.start_block+' B',
+          tr('运行门槛：可用 / 最大块','Run minimum: free / largest')+': '+s.run_heap+' / '+s.run_block+' B',
+          tr('经典蓝牙内存释放返回码','Classic BT release result')+': '+s.classic_release_rc,
+          tr('经典蓝牙释放前 → 后','Classic BT release free heap before → after')+': '+s.classic_heap_before+' → '+s.classic_heap_after+' B',
+          tr('最大块：释放前 → 后','Largest block before → after')+': '+s.classic_block_before+' → '+s.classic_block_after+' B',
+          tr('蓝牙动态内存已回收','BLE dynamic memory settled')+': '+s.memory_settled,
           tr('最低可用 RAM','Minimum free RAM')+': '+s.min_heap+' B',
           tr('可用 IRAM','Free IRAM')+': '+s.free_iram+' B',
           tr('启动 / 回收次数','Starts / stops')+': '+s.starts+' / '+s.stops,
@@ -56,7 +74,7 @@
             'SDK error '+state.sdk_error
           ]:[]),
           state.profile_configured?tr('已配置属性实例','Property profile configured'):tr('未配置产品实例','No product profile'),
-          ...state.properties.map(p=>p.name+': '+(p.valid?p.value+' '+p.unit:tr('无有效数据','Unavailable'))+
+          ...state.properties.map(p=>p.name+': '+(p.valid?Number(p.value).toLocaleString('en-US',{maximumFractionDigits:2,useGrouping:false})+' '+p.unit:tr('无有效数据','Unavailable'))+
             (p.siid?' ['+p.siid+'/'+p.piid+']':''))
         ].join('\n');
       }

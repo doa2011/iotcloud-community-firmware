@@ -1,6 +1,13 @@
 #pragma once
 #include "../../include/g3_miot.h"
 #include "g3_miot_sdk.h"
+void g3BleLabReleaseClassicMemory();
+int g3BleLabClassicReleaseResult();
+unsigned g3BleLabClassicHeapBefore();
+unsigned g3BleLabClassicHeapAfter();
+unsigned g3BleLabClassicBlockBefore();
+unsigned g3BleLabClassicBlockAfter();
+bool g3BleLabAllocated();
 bool g3BleLabEnable(bool enabled);
 void g3BleLabPoll(bool permitted, bool reclaim, const g3miot::Snapshot &sample);
 bool g3BleLabRequested();

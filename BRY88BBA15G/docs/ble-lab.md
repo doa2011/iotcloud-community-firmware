@@ -32,8 +32,9 @@ a normal full backup is not automatically accepted by the experimental version.
 1. Boot the experimental ESP32 and check existing WebUI, HA, weather, album,
    MCU link and serial speed. Check free heap and largest free block before BLE.
 2. In Settings > Device, enable BLE lab. The Wi-Fi station must be connected
-   for >10 seconds, with at least 64 KiB internal free heap and a 32 KiB largest
-   block for initial BLE startup. During transfers, OTA, weather TLS or low RAM,
+   for >10 seconds, with at least 48 KiB internal free heap and a 16 KiB largest
+   block for initial public GATT lab startup (the initial experimental build
+   used 64/32 KiB; the authorized SDK path retains those original limits). During transfers, OTA, weather TLS or low RAM,
    advertising and connections are paused. After initialization the controller
    may retain RAM until reboot. If initialization fails, disable and reboot.
 3. In nRF Connect scan for `G3 Sensor Lab` (not a Mi Home device), connect and
@@ -201,3 +202,28 @@ not bypass verification or publish the unsigned image as a signed one.
 “固件升级 → 安装更新”手动上传签名文件。若当前固件拒绝签名、版本或硬件
 校验，不要选择跳过校验。先验证 HA/MQTT、屏幕、天气、相册，再开启 BLE，
 检查长期内存及连接稳定性。此构建尚不支持米家实际绑定。
+
+## BLE admission fix after hardware feedback / 实机内存准入修正
+
+The signed manual-update test reported 31,996 free byte-addressable internal
+heap and a largest block of 10,240 bytes while showing life=off, starts=0 and
+error=0. This is blocked admission, not an advertising or scanner failure.
+The old 64/32 KiB threshold cannot admit those values. The G3 main owner now
+releases **Classic BT only** once at setup before Wi-Fi initializes, as in the
+upstream native NimBLE backend. BLE/shared controller memory is retained for
+restart, and the return code plus before/after heap and largest block are
+exposed in the WebUI. The actual recovered amount must be measured on hardware.
+
+For the small GATT lab, startup requires 48 KiB free and a single 16 KiB block,
+followed by the existing quiet interval. In flight and while running it
+requires 18 KiB free and an 8 KiB largest block. Resource pressure and weather
+preemption still stop or reclaim BLE; the authorized SDK retains its more
+conservative 64/32 and 24/16 KiB limits. No Wi-Fi buffer, weather TLS allocation
+guard, partition, or normal G3 firmware setting is changed. A failed controller
+shutdown is not reported as settled. The new admission sample is measured in
+the loop independently of the allocations of the diagnostic command.
+
+中文：实机生命状态 off、启动次数 0、错误 0，说明未获准启动，而非扫描问题。
+开机释放不使用的经典蓝牙内存（不释放 BLE），显式显示释放结果、准入采样及
+拦截原因；纯 GATT 实验启动门槛改为 48/16 KiB，启动后 18/8 KiB。实际启动
+是否成功及天气和媒体共存仍需实测，米家私有 SDK 使用原保守门槛。

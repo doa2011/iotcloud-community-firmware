@@ -453,6 +453,15 @@ static String execute(const String &body,bool binary=true){
       data["advertising"]=g3BleLabAdvertising();data["error"]=g3BleLabError();
       data["free_heap"]=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
       data["largest_block"]=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+      const auto limits=g3AdmissionLimits();
+      data["admission_reason"]=g3memory::reasonName(g3AdmissionReason);
+      data["admission_heap"]=g3AdmissionHeap;data["admission_block"]=g3AdmissionBlock;
+      data["start_heap"]=limits.startHeap;data["start_block"]=limits.startBlock;
+      data["run_heap"]=limits.runHeap;data["run_block"]=limits.runBlock;
+      data["classic_release_rc"]=g3BleLabClassicReleaseResult();
+      data["classic_heap_before"]=g3BleLabClassicHeapBefore();data["classic_heap_after"]=g3BleLabClassicHeapAfter();
+      data["classic_block_before"]=g3BleLabClassicBlockBefore();data["classic_block_after"]=g3BleLabClassicBlockAfter();
+      data["memory_settled"]=g3BleLabMemorySettled();
       data["min_heap"]=heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
       data["free_iram"]=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_EXEC|MALLOC_CAP_32BIT);
       data["lifecycle"]=g3BleLabLifecycle();
