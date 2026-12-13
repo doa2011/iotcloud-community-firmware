@@ -279,12 +279,26 @@ jobs:
           retention-days: 30
 
   g3_ble_lab:
-    name: G3 BLE lab (isolated, no OTA publication)
+    name: G3 BLE ${{ matrix.candidate.label }} (no OTA publication)
     if: github.ref == 'refs/heads/feature/g3-mi-home-ble'
     needs: frontend
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        candidate:
+          - label: isolated lab
+            variant: g3-mi-home
+            target: bry88bba15g-mi-home
+            output: daikin-g3-mi-home-lab
+            artifact: daikin-g3-ble-lab
+          - label: manual-update candidate
+            variant: g3-mi-home-test
+            target: bry88bba15g-mi-home-test
+            output: daikin-g3-mi-home-test
+            artifact: daikin-g3-mi-home-test
     env:
-      PHICOMM_FIRMWARE_VARIANT: g3-mi-home
+      PHICOMM_FIRMWARE_VARIANT: ${{ matrix.candidate.variant }}
       PHICOMM_FRONTEND_ARCHIVE: ${{ github.workspace }}/build/ci-frontend/frontend.tar.gz
     steps:
       - uses: actions/checkout@v4
@@ -330,23 +344,89 @@ jobs:
         run: |
           DAIKIN/build.sh
           python3 tools/release/check_esp_budget.py --variant g3 --layout stock \
-            --build-dir DAIKIN/.pio/build/bry88bba15g-mi-home \
+            --build-dir DAIKIN/.pio/build/${{ matrix.candidate.target }} \
             --partitions BRY88BBA15G/partitions.csv --output build/g3-ble-budget.json
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: daikin-g3-ble-lab
+          name: ${{ matrix.candidate.artifact }}
           path: |
-            build/daikin-g3-mi-home-lab/
+            build/${{ matrix.candidate.output }}/
             build/g3-ble-budget.json
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: daikin-g3-ble-lab-failed-budget
+          name: ${{ matrix.candidate.artifact }}-failed-budget
           path: build/g3-ble-budget.json
           if-no-files-found: ignore
+
+  g3_mi_home_sign:
+    name: Sign exact G3 manual-update test artifact (no release)
+    if: github.repository == 'doa2011/iotcloud-community-firmware' && github.ref == 'refs/heads/feature/g3-mi-home-ble' && github.event_name == 'push'
+    needs: [g3_ble_lab, esp]
+    runs-on: ubuntu-latest
+    environment: g3-dev-signing
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: doa2011/g3-ota
+          ref: db291f4557f2461e412bd1eab7c138cb840ce207
+          path: signer
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: daikin-g3-mi-home-test
+          path: candidate
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r signer/requirements-signing.txt
+      - name: Sign and verify only the exact successful test build
+        env:
+          G3_RELEASE_PRIVATE_KEY: ${{ secrets.G3_RELEASE_PRIVATE_KEY }}
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, sys
+          from pathlib import Path
+          from cryptography.hazmat.primitives import serialization
+          sys.path.insert(0, "signer/scripts")
+          from g3_signing import sign, verify, candidate_version, PUBLIC_HEX, raw_public
+          root=Path("candidate")
+          manifests=list(root.rglob("manifest.json"))
+          assert len(manifests)==1, "exact candidate manifest required"
+          manifest=json.loads(manifests[0].read_text())
+          meta=manifest["variants"]["auto"]
+          sha=os.environ["GITHUB_SHA"]
+          assert manifest["hardware_model"]=="BRY88BBA15G" and manifest["firmware_variant"]=="full"
+          assert manifest["experimental"] is True and manifest["manual_update_candidate"] is True
+          assert manifest["mi_home_pairing"] is False
+          assert meta["version"]["git_commit"]==sha and meta["application"]=="daikin-g3-mi-home-test.ota.bin"
+          image=(manifests[0].parent/meta["application"]).read_bytes()
+          digest=hashlib.sha256(image).hexdigest()
+          checks=(manifests[0].parent/"SHA256SUMS").read_text().splitlines()
+          assert digest+"  "+meta["application"] in checks, "image checksum mismatch"
+          key=serialization.load_pem_private_key(os.environ["G3_RELEASE_PRIVATE_KEY"].encode(),password=None)
+          assert raw_public(key.public_key())==PUBLIC_HEX
+          version=candidate_version(meta["version"]["version"],sha,int(os.environ["GITHUB_RUN_NUMBER"]))
+          blob=sign(image,version,sha,key)
+          result=verify(blob,commit=sha,image=image)
+          out=Path("signed");out.mkdir()
+          filename="daikin-g3-mi-home-test.ota.bin.signed"
+          (out/filename).write_bytes(blob)
+          (out/"SHA256SUMS").write_text(hashlib.sha256(blob).hexdigest()+"  "+filename+"\n")
+          (out/"signature.json").write_text(json.dumps(result,indent=2)+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: daikin-g3-mi-home-signed-test
+          path: signed/
+          if-no-files-found: error
+          retention-days: 7
 
   esp:
     name: DAIKIN ESP32 ${{ matrix.variant }} firmware

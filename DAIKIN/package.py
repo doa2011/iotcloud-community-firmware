@@ -15,12 +15,13 @@ sys.path.insert(0, str(root / 'tools/release'))
 from products import asset_stem
 variant = os.environ.get('PHICOMM_FIRMWARE_VARIANT', 'full')
 lab = variant == 'g3-mi-home'
-g3 = variant in ('g3', 'g3-mi-home')
+full_test = variant == 'g3-mi-home-test'
+g3 = variant in ('g3', 'g3-mi-home', 'g3-mi-home-test')
 model = 'bry88bba15g' if g3 else 'daikin'
 build_variant = variant
 variant = 'mi-home' if lab else 'full' if g3 else variant
-stem = 'daikin-g3-mi-home-lab' if lab else asset_stem(model, variant)
-out = root / ('build/daikin-g3-mi-home-lab' if lab else 'build/daikin-g3-release' if g3 else 'build/daikin-release' if variant == 'full' else 'build/daikin-hub-release')
+stem = 'daikin-g3-mi-home-test' if full_test else 'daikin-g3-mi-home-lab' if lab else asset_stem(model, variant)
+out = root / ('build/daikin-g3-mi-home-test' if full_test else 'build/daikin-g3-mi-home-lab' if lab else 'build/daikin-g3-release' if g3 else 'build/daikin-release' if variant == 'full' else 'build/daikin-hub-release')
 out.mkdir(parents=True, exist_ok=True)
 for pattern in ('daikin-*.bin', 'phicomm_daikin*.bin', stem + '*.bin'):
     for stale in out.glob(pattern): stale.unlink()
@@ -29,7 +30,7 @@ tool = core / 'packages/tool-esptoolpy/esptool.py'
 framework = core / 'packages/framework-arduinoespressif32'
 manifest = {'hardware_model':'BRY88BBA15G' if g3 else 'BRY88AX151K','flash_size':8388608 if g3 else 4194304,'factory_offset':0,'firmware_variant':variant,'variants':{}}
 for sensor_variant in ('auto',):
-    name = 'bry88bba15g-mi-home' if lab else 'bry88bba15g' if g3 else 'bry88ab-hub' if variant == 'hub' else 'bry88ab'
+    name = 'bry88bba15g-mi-home-test' if full_test else 'bry88bba15g-mi-home' if lab else 'bry88bba15g' if g3 else 'bry88ab-hub' if variant == 'hub' else 'bry88ab'
     build = project / '.pio/build' / name
     app = (build / 'firmware.bin').read_bytes()
     target = (b'BRY88BBA15G' if g3 else b'BRY88AB151K').ljust(32,b'\0')
@@ -51,9 +52,10 @@ for sensor_variant in ('auto',):
     manifest['variants'][sensor_variant] = {'version':json.loads((project/'generated'/name/(name+'-version.json')).read_text()),
         'application':application.name,'factory':factory.name,'target':target.rstrip(b'\0').decode(),
         'firmware_variant':image_variant}
-if lab:
+if lab or full_test:
     manifest['experimental'] = True
     manifest['mi_home_pairing'] = False
+    manifest['manual_update_candidate'] = full_test
 manifest['frontend'] = json.loads((project/'generated'/name/'frontend.json').read_text())
 manifest['reference_commit'] = '9519f2916563a4f2d1718b2f0db825169192af82'
 (out/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')

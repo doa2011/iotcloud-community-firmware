@@ -13,7 +13,8 @@ sys.path.insert(0, str(root / 'tools'))
 from frontend_release import fetch
 from check_version import resolve_version
 local = os.environ.get('PHICOMM_FRONTEND_SOURCE')
-lab = env['PIOENV'] in ('bry88bba15g-mi-home', 'bry88bba15g-miot-sdk')
+lab = env['PIOENV'] in ('bry88bba15g-mi-home', 'bry88bba15g-miot-sdk', 'bry88bba15g-mi-home-test')
+full_test = env['PIOENV'] == 'bry88bba15g-mi-home-test'
 screen = lab or env['PIOENV'] == 'bry88bba15g'
 variant = 'hub' if env['PIOENV'] == 'bry88ab-hub' else 'full'
 
@@ -91,7 +92,7 @@ if screen:
     frontend['adapted_gzip_sha256'] = hashlib.sha256(data).hexdigest()
     (out/'frontend.json').write_text(json.dumps(frontend, indent=2)+'\n')
 # Board ABI used by the already installed firmware. The display name is AX.
-(out/'build_info.h').write_text('#pragma once\n#define DAIKIN_VERSION ' + json.dumps(metadata['version']) + '\n#define DAIKIN_VARIANT ' + json.dumps('mi-home' if lab else variant) + '\n#define DAIKIN_TARGET ' + json.dumps('BRY88BBA15G' if screen else 'BRY88AB151K') + '\n')
+(out/'build_info.h').write_text('#pragma once\n#define DAIKIN_VERSION ' + json.dumps(metadata['version']) + '\n#define DAIKIN_VARIANT ' + json.dumps('mi-home' if lab and not full_test else variant) + '\n#define DAIKIN_TARGET ' + json.dumps('BRY88BBA15G' if screen else 'BRY88AB151K') + '\n')
 (out/(env['PIOENV']+'-version.json')).write_text(json.dumps(metadata, indent=2)+'\n')
 if screen:
     with (out/'build_info.h').open('a') as file:

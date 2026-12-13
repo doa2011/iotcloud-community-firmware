@@ -177,3 +177,27 @@ the private SDK target is not selected.
 SDK 端实际认证、密钥和广播仍必须由开发者获得的 SDK 实现。公开 CI 只运行
 便携宿主测试（模拟 SDK 回调）和公开实验固件编译；私有 SDK 固件尚未编译，
 不提供米家实际绑定。私有目标不能复用不具备合法授权的产品标识。
+
+## Signed manual-update candidate / 签名手动升级测试版
+
+In addition to the isolated `mi-home` lab, the branch CI builds
+`bry88bba15g-mi-home-test` with the original G3 `full` image identity, existing
+partition layout, configuration schema, manual and online OTA support.
+BLE is still off until explicitly enabled and there is no authorized SDK in
+the public build. This test candidate is intended to allow testing the radio
+and memory changes without a USB flash or changing the user's saved variant.
+It is not a production Release or OTA-feed publication.
+
+Only after the isolated lab, full test candidate and baseline G3 all pass
+CI, the dedicated sign job downloads the exact same-run full test artifact,
+checks the manifest, commit and SHA256, then uses the pinned G3 signing tool
+and existing G3-only key 2 environment to sign and independently verify the
+envelope. It uploads only an Actions artifact, `daikin-g3-mi-home-signed-test`,
+with the signed OTA file and checksum. No key is exposed or copied into the
+repository. A missing key or protected-environment denial stops signing; do
+not bypass verification or publish the unsigned image as a signed one.
+
+刷写前备份原 G3 配置；仅在支持相同 G3 key 2 的现有 full 固件上，通过
+“固件升级 → 安装更新”手动上传签名文件。若当前固件拒绝签名、版本或硬件
+校验，不要选择跳过校验。先验证 HA/MQTT、屏幕、天气、相册，再开启 BLE，
+检查长期内存及连接稳定性。此构建尚不支持米家实际绑定。

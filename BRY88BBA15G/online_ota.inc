@@ -77,7 +77,7 @@ static void g3OnlinePoll(){
   }
 }
 static const char *g3OnlineCommand(const String &action,JsonObjectConst params,JsonObject out){
-#ifdef PHICOMM_G3_BLE_LAB
+#if defined(PHICOMM_G3_BLE_LAB) && !defined(PHICOMM_G3_FULL_TEST)
   // Never query/install the production G3 OTA channel from this variant.
   if(action=="ota.sources.get"){
     out["channel"]="mi-home-lab";out["default"]="";out.createNestedArray("sources");return "ok";
