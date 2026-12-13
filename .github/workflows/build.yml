@@ -21,6 +21,18 @@ on:
         description: Exact successful main push run for heavy tests (tag only; invalid evidence fails)
         type: string
         default: ''
+      g3_ble_hil:
+        description: Run physical BLE acceptance on the dedicated self-hosted G3 bench (no flash)
+        type: boolean
+        default: false
+      g3_hil_device_id:
+        description: Explicit device identity for the G3 hardware bench
+        type: string
+        required: false
+      g3_hil_expected_version:
+        description: Exact firmware_version already installed on the G3 bench
+        type: string
+        required: false
       runner:
         description: Runner for build, tests, signing and publication
         required: true
@@ -329,17 +341,22 @@ jobs:
           build/g3-ble-sample
           c++ -std=c++11 -Wall -Wextra -Werror -IDAIKIN/include DAIKIN/tests/g3_memory_policy.cpp -o build/g3-memory-policy
           build/g3-memory-policy
+          c++ -std=gnu++11 -Wall -Wextra -Werror -Wno-missing-field-initializers -Wno-misleading-indentation -pthread -DPHICOMM_G3_BLE_LAB=1 -DIOTCLOUD_BRY88_SCREEN=1 -IDAIKIN/tests/ble_lab_stubs DAIKIN/tests/g3_ble_lifecycle.cpp DAIKIN/src/ble_lab/g3_ble_lab.cpp -o build/g3-ble-lifecycle
+          for scenario in normal init-fail adv-fail sync-timeout; do build/g3-ble-lifecycle "$scenario"; done
           c++ -std=c++11 -Wall -Wextra -Werror -IDAIKIN/include DAIKIN/tests/g3_miot.cpp -o build/g3-miot
           build/g3-miot
           c++ -std=c++11 -Wall -Wextra -Werror -IDAIKIN/include DAIKIN/tests/g3_miot_port.cpp -o build/g3-miot-port
           build/g3-miot-port
           python3 -m unittest DAIKIN.tests.test_g3_miot_profile
           node --check DAIKIN/web/g3_ble_lab.js
+          python3 -m py_compile tests/device/g3_ble_hil.py
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential libssl-dev
           python3 -m pip install platformio==6.2.0 cryptography==46.0.3 msgpack==1.1.2 -r requirements-build.txt
+      - name: Test physical acceptance harness (fake bench only)
+        run: python3 -m unittest DAIKIN.tests.test_g3_ble_hil -v
       - name: Build experimental image with the unchanged stock G3 budget
         run: |
           DAIKIN/build.sh
@@ -360,6 +377,39 @@ jobs:
         with:
           name: ${{ matrix.candidate.artifact }}-failed-budget
           path: build/g3-ble-budget.json
+          if-no-files-found: ignore
+
+  g3_ble_hardware:
+    name: G3 physical BLE acceptance (no flash)
+    if: github.repository == 'doa2011/iotcloud-community-firmware' && github.ref == 'refs/heads/feature/g3-mi-home-memory-verify' && github.event_name == 'workflow_dispatch' && inputs.g3_ble_hil
+    runs-on: [self-hosted, linux, g3-ble-hil]
+    environment: g3-ble-hil
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install hardware-test dependencies
+        run: python3 -m pip install msgpack==1.1.2 bleak==0.22.3
+      - name: Test actual G3 RF, GATT read and repeated enable/disable
+        env:
+          G3_HIL_IP: ${{ secrets.G3_HIL_IP }}
+          G3_HIL_PASSWORD: ${{ secrets.G3_HIL_PASSWORD }}
+          G3_HIL_DEVICE_ID: ${{ inputs.g3_hil_device_id }}
+          G3_HIL_VERSION: ${{ inputs.g3_hil_expected_version }}
+        run: |
+          test -n "$G3_HIL_IP" && test -n "$G3_HIL_DEVICE_ID" && test -n "$G3_HIL_VERSION"
+          python3 tests/device/g3_ble_hil.py --ip "$G3_HIL_IP" --device-id "$G3_HIL_DEVICE_ID" --expected-version "$G3_HIL_VERSION" --output build/g3-ble-hil.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: g3-ble-hardware-evidence
+          path: build/g3-ble-hil.json
           if-no-files-found: ignore
 
   g3_mi_home_sign:

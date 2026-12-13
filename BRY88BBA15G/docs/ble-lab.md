@@ -59,7 +59,7 @@ The main UART owner does not wait for controller init/deinit. After a quiet
 five-second interval BLE can restart, subject to the configured DRAM thresholds.
 Weather waits up to eight seconds for a BLE lifecycle transition, then backs
 off on timeout. Original weather allocation thresholds remain unchanged.
-A failed lifecycle stays failed until reboot. After a low-memory reclaim,
+A failed lifecycle stays failed until reboot. A controller launch without Host sync/re-sync within eight seconds now reports a timeout and requests reclamation. The lifecycle host test compiles the actual BLE implementation against fake IDF/FreeRTOS APIs, exercises 24 starts/stops, connection/read/re-advertisement, weather/command reservation and fault paths, but does not transmit RF. After a low-memory reclaim,
 automatic retry waits 30 seconds plus the five-second stable interval.
 The 44 KiB field experiment admitted the radio but observed 24 starts/stops,
 47,000 B before and 16,756 B after startup, and only 260 B historical minimum
@@ -259,3 +259,26 @@ the loop independently of the allocations of the diagnostic command.
 开机释放不使用的经典蓝牙内存（不释放 BLE），显式显示释放结果、准入采样及
 拦截原因；纯 GATT 实验启动门槛改为 48/16 KiB，启动后 18/8 KiB。实际启动
 是否成功及天气和媒体共存仍需实测，米家私有 SDK 使用原保守门槛。
+
+
+## Automated physical acceptance / 实机自动验收
+
+The cloud runner only exercises the fake controller and builds the target.
+For actual RF evidence, attach a Linux self-hosted runner labeled
+`g3-ble-hil` to the G3 LAN with a working BlueZ Bluetooth adapter and
+permissions to scan/connect. Configure the dedicated GitHub environment
+`g3-ble-hil` with `G3_HIL_IP` and optional `G3_HIL_PASSWORD` secrets.
+Run Build community firmware on `feature/g3-mi-home-memory-verify` using
+workflow_dispatch with `g3_ble_hil=true`, explicit device ID, and the exact
+installed firmware_version. The bench never flashes or pairs the device.
+It rejects an ambiguous or wrong device before changes, verifies no RF
+when disabled, external scanner evidence when enabled, GATT sample read
+and re-advertisement after disconnect, plus three 60-second stability
+windows under local HTTP status reads. The requested BLE state is restored
+afterward; JSON evidence is retained in the run. No physical bench is
+assumed to exist until configured and the hardware job actually succeeds.
+
+也可在同一局域网拥有 BLE 适配器的 Linux/Windows 电脑运行：
+`python tests/device/g3_ble_hil.py --ip <G3_IP> --device-id <DEVICE_ID> --expected-version <VERSION> --output g3-ble-hil.json`。
+运行前安装 `msgpack`、`bleak`，如需认证则在本机环境中设置
+`G3_HIL_PASSWORD`；不要把密码放入命令行或日志。此流程不刷机。

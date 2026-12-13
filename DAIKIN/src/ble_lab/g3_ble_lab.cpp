@@ -32,6 +32,7 @@ std::atomic<bool> memorySettled{true};
 int classicRelease=ESP_ERR_INVALID_STATE;
 unsigned classicBefore=0,classicAfter=0,classicBlockBefore=0,classicBlockAfter=0;
 std::atomic<bool> hostExited{true}, advertising{false};
+std::atomic<uint32_t> hostSyncSince{0};
 std::atomic<TaskHandle_t> hostTask{nullptr};
 std::atomic<unsigned> starts{0}, stops{0}, beforeStart{0}, afterStart{0},
   beforeStop{0}, afterStop{0}, hostStackFree{0};
@@ -67,13 +68,16 @@ const ble_gatt_svc_def services[]={
 };
 int gapEvent(ble_gap_event *event, void *) {
   if(xTaskGetCurrentTaskHandle()==hostTask.load())hostStackFree=uxTaskGetStackHighWaterMark(nullptr);
-  if(event->type==BLE_GAP_EVENT_CONNECT && event->connect.status==0)
-    {peer=event->connect.conn_handle;advertising=false;}
+  if(event->type==BLE_GAP_EVENT_CONNECT){
+    // Advertising ends even when the connection attempt fails.
+    advertising=false;
+    if(event->connect.status==0)peer=event->connect.conn_handle;
+  }
   if(event->type==BLE_GAP_EVENT_ADV_COMPLETE)advertising=false;
   if(event->type==BLE_GAP_EVENT_DISCONNECT)peer=BLE_HS_CONN_HANDLE_NONE;
   return 0;
 }
-void reset(int) { ready=false;advertising=false;peer=BLE_HS_CONN_HANDLE_NONE; }
+void reset(int) { hostSyncSince=xTaskGetTickCount();ready=false;advertising=false;peer=BLE_HS_CONN_HANDLE_NONE; }
 void sync() {
   if(ble_hs_util_ensure_addr(0)!=0 || ble_hs_id_infer_auto(0,&ownAddress)!=0) {
     failure=-1;return;
@@ -132,7 +136,10 @@ void lifecycleWorker(void *){
     const int rc=begin();
     if(rc)failure=rc;
     afterStart=byteHeap();
-    if(!rc){++starts;life=Life::Running;}
+    if(!rc){
+      hostSyncSince=xTaskGetTickCount();
+      ++starts;life=Life::Running;
+    }
     else {
       memorySettled=(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE&&hostExited);
       life=Life::Failed;
@@ -166,7 +173,8 @@ void stop() {
     ble_gap_terminate(connected,BLE_ERR_REM_USER_CONN_TERM);
 }
 void advertise() {
-  if(!ready||peer!=BLE_HS_CONN_HANDLE_NONE||ble_gap_adv_active())return;
+  if(!ready||peer!=BLE_HS_CONN_HANDLE_NONE)return;
+  if(ble_gap_adv_active()){advertising=true;return;}
   ble_hs_adv_fields fields={};
   fields.flags=BLE_HS_ADV_F_DISC_GEN|BLE_HS_ADV_F_BREDR_UNSUP;
   fields.uuids128=&service;fields.num_uuids128=1;fields.uuids128_is_complete=1;
@@ -181,7 +189,7 @@ void advertise() {
   params.conn_mode=BLE_GAP_CONN_MODE_UND;params.disc_mode=BLE_GAP_DISC_MODE_GEN;
   params.itvl_min=800;params.itvl_max=960;
   rc=ble_gap_adv_start(ownAddress,nullptr,BLE_HS_FOREVER,&params,gapEvent,nullptr);
-  if(rc!=0)failure=rc;else advertising=true;
+  if(rc!=0)failure=rc;else advertising=ble_gap_adv_active()&&peer==BLE_HS_CONN_HANDLE_NONE;
 }
 }
 // Called once at setup, before Wi-Fi allocates its buffers. Keep BLE/BTDM
@@ -219,6 +227,13 @@ void g3BleLabPoll(bool allowed,bool reclaim,const g3miot::Snapshot &snapshot) {
   lastPoll=now;
   const auto state=life.load();
   if(state==Life::Starting||state==Life::Stopping||state==Life::Failed)return;
+  // A successful controller launch is not readiness. If the host never
+  // synchronizes (or never re-synchronizes after reset), surface a fault and
+  // reclaim rather than reporting "waiting" indefinitely.
+  if(state==Life::Running&&!ready&&uint32_t(now-hostSyncSince.load())>=pdMS_TO_TICKS(8000)){
+    int expected=0;
+    failure.compare_exchange_strong(expected,ESP_ERR_TIMEOUT);
+  }
   if(!permitted||failure){
     permitted=false;
     if(state==Life::Running){
