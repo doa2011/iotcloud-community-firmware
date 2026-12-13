@@ -54,3 +54,4 @@ __pycache__/
 
 # Authorized MIoT product mapping; identity/credential files stay private.
 /DAIKIN/include/g3_miot_product.local.h
+/DAIKIN/src/miot_private/

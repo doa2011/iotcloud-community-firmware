@@ -257,10 +257,15 @@ static void g3MiotDiagnostics(JsonObject data){
   const auto p=g3miot::productProfile();
   const auto sample=g3MiotSnapshot(millis());
   const bool configured=g3miot::validProfile(p);
-  data["backend"]="sdk_missing";
+  const auto sdk=g3sdk::status();
+  data["backend"]=g3sdk::available()?"authorized_sdk":"sdk_missing";
   data["profile_configured"]=configured;
-  data["registered"]=false;
-  data["pairing_supported"]=false;
+  data["registered"]=sdk.registered;
+  data["registration_known"]=sdk.known;
+  data["pairing_supported"]=g3sdk::available();
+  data["pairing_window"]=sdk.window;
+  data["reports_accepted"]=sdk.reports;
+  data["sdk_error"]=sdk.error;
   JsonArray fields=data.createNestedArray("properties");
   for(size_t i=0;i<g3miot::count;++i){
     const auto field=static_cast<g3miot::Field>(i);
@@ -511,8 +516,7 @@ void loop(){
       uint32_t(bleNow-connectedSince)>10000;
   const auto decision=g3MemoryPolicy.poll(bleNow,g3BleLabRequested(),wifiStable,busy,
       screenWeatherMemoryWaiting||screenWeatherBusy,freeHeap,largestBlock,g3BleLabReady());
-  g3BleLabPoll(decision.allow,decision.reclaim,
-      g3ble::encode(sample.values[0],sample.values[1],sample.values[2],sample.values[5]));
+  g3BleLabPoll(decision.allow,decision.reclaim,sample);
 #endif
   // UART publications invalidate status near the end of this iteration.
   // Publish their replacement before tickless idle exposes a busy window.

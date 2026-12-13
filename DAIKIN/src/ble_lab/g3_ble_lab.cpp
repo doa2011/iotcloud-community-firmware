@@ -1,5 +1,6 @@
 #if defined(PHICOMM_G3_BLE_LAB) && defined(IOTCLOUD_BRY88_SCREEN)
 #include "g3_ble_lab.h"
+#include "../../include/g3_ble_sample.h"
 #include <atomic>
 #include <string.h>
 #include "esp_bt.h"
@@ -170,13 +171,16 @@ void advertise() {
 }
 }
 bool g3BleLabEnable(bool enabled) {
+  if(g3sdk::selected())return g3sdk::enable(enabled);
   if(enabled&&failure)return false;
   desired=enabled;
   if(!enabled)permitted=false;
   return true;
 }
-void g3BleLabPoll(bool allowed,bool reclaim,const g3ble::Sample &snapshot) {
-  portENTER_CRITICAL(&sampleMux);current=snapshot;portEXIT_CRITICAL(&sampleMux);
+void g3BleLabPoll(bool allowed,bool reclaim,const g3miot::Snapshot &snapshot) {
+  if(g3sdk::selected()){g3sdk::poll(allowed,snapshot);return;}
+  const auto wire=g3ble::encode(snapshot.values[0],snapshot.values[1],snapshot.values[2],snapshot.values[5]);
+  portENTER_CRITICAL(&sampleMux);current=wire;portEXIT_CRITICAL(&sampleMux);
   permitted=allowed&&desired;
   static uint32_t lastPoll=0;
   const uint32_t now=xTaskGetTickCount();
@@ -195,11 +199,20 @@ void g3BleLabPoll(bool allowed,bool reclaim,const g3ble::Sample &snapshot) {
   if(state==Life::Off){schedule(Life::Starting);return;}
   if(ready)advertise();
 }
-bool g3BleLabRequested(){return desired;}
-bool g3BleLabReady(){return life==Life::Running&&ready;}
-bool g3BleLabAdvertising(){return life==Life::Running&&advertising;}
-bool g3BleLabMemorySettled(){return life==Life::Off||life==Life::Failed;}
+bool g3BleLabRequested(){return g3sdk::selected()?g3sdk::requested():desired.load();}
+bool g3BleLabReady(){return g3sdk::selected()?g3sdk::status().life==g3miot::Life::Running:life==Life::Running&&ready;}
+bool g3BleLabAdvertising(){return g3sdk::selected()?g3sdk::status().advertising:life==Life::Running&&advertising;}
+bool g3BleLabMemorySettled(){return g3sdk::selected()?g3sdk::status().settled:life==Life::Off||life==Life::Failed;}
 const char *g3BleLabLifecycle(){
+  if(g3sdk::selected()){
+    switch(g3sdk::status().life){
+      case g3miot::Life::Off:return "off";
+      case g3miot::Life::Starting:return "starting";
+      case g3miot::Life::Running:return "running";
+      case g3miot::Life::Stopping:return "stopping";
+      default:return "failed";
+    }
+  }
   switch(life.load()){
     case Life::Off:return "off";
     case Life::Starting:return "starting";
@@ -208,12 +221,12 @@ const char *g3BleLabLifecycle(){
     default:return "failed";
   }
 }
-int g3BleLabError(){return failure;}
-unsigned g3BleLabStarts(){return starts;}
-unsigned g3BleLabStops(){return stops;}
-unsigned g3BleLabHeapBeforeStart(){return beforeStart;}
-unsigned g3BleLabHeapAfterStart(){return afterStart;}
-unsigned g3BleLabHeapBeforeStop(){return beforeStop;}
-unsigned g3BleLabHeapAfterStop(){return afterStop;}
-unsigned g3BleLabHostStackFree(){return hostStackFree;}
+int g3BleLabError(){return g3sdk::selected()?g3sdk::status().error:failure.load();}
+unsigned g3BleLabStarts(){return g3sdk::selected()?g3sdk::starts():starts.load();}
+unsigned g3BleLabStops(){return g3sdk::selected()?g3sdk::stops():stops.load();}
+unsigned g3BleLabHeapBeforeStart(){return g3sdk::selected()?g3sdk::heapBeforeStart():beforeStart.load();}
+unsigned g3BleLabHeapAfterStart(){return g3sdk::selected()?g3sdk::heapAfterStart():afterStart.load();}
+unsigned g3BleLabHeapBeforeStop(){return g3sdk::selected()?g3sdk::heapBeforeStop():beforeStop.load();}
+unsigned g3BleLabHeapAfterStop(){return g3sdk::selected()?g3sdk::heapAfterStop():afterStop.load();}
+unsigned g3BleLabHostStackFree(){return g3sdk::selected()?g3sdk::stackFree():hostStackFree.load();}
 #endif

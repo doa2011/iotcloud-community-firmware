@@ -293,7 +293,7 @@ static void capabilities(JsonObject out){
 #endif
   JsonArray a=out.createNestedArray("actions");
 #ifdef PHICOMM_G3_BLE_LAB
-  a.add("ble_lab.get");a.add("ble_lab.set");a.add("mi_home.get");
+  a.add("ble_lab.get");a.add("ble_lab.set");a.add("mi_home.get");if(g3sdk::available())a.add("mi_home.pair");
 #endif
   for(auto name:actions){
 #ifdef IOTCLOUD_BRY88_SCREEN
@@ -437,6 +437,13 @@ static String execute(const String &body,bool binary=true){
     else if(action.startsWith("ota."))code=g3OnlineCommand(action,params,data);
 #ifdef PHICOMM_G3_BLE_LAB
     else if(action=="mi_home.get")g3MiotDiagnostics(data);
+    else if(action=="mi_home.pair"){
+      if(params.size())code="invalid_params";
+      else if(!g3sdk::available())code="unsupported_action";
+      else if(!g3sdk::pair())code="busy";
+      else code="accepted";
+      g3MiotDiagnostics(data);
+    }
     else if(action=="ble_lab.get"||action=="ble_lab.set"){
       if(action=="ble_lab.set"){
         if(params.size()!=1||!params["enabled"].is<bool>())code="invalid_params";
@@ -454,7 +461,7 @@ static String execute(const String &body,bool binary=true){
       data["heap_before_stop"]=g3BleLabHeapBeforeStop();data["heap_after_stop"]=g3BleLabHeapAfterStop();
       data["host_stack_free"]=g3BleLabHostStackFree();
       data["weather_wait"]=screenWeatherMemoryWaiting;data["weather_busy"]=screenWeatherBusy;
-      data["mi_home_pairing"]=false;
+      data["mi_home_pairing"]=g3sdk::available();
     }
 #endif
 #endif

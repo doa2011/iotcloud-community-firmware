@@ -129,3 +129,51 @@ SDK port contract:
 没有有效值时显示不可用。当前公开固件不能被米家发现或绑定；没有写属性、
 伪造身份的广播或第三方产品密钥。适配层已具备属性读取、单位与范围校验、
 变化上报、节流与解绑后状态清理的宿主测试，实际 SDK 的 BLE 注册和传输尚未接入。
+
+## SDK worker and pairing lifecycle / SDK 后端与配对流程
+
+The SDK-specific build target is now `bry88bba15g-miot-sdk`. It requires an
+authorized SDK that can run on the existing ESP-IDF 4.4 / ESP32 NimBLE
+configuration, and a generated product profile. Before enabling the target:
+
+1. Generate the mapping as above. Check the SDK release, chipset/IDF support,
+   permitted product definition and license. Do not use an unrelated product's
+   identity.
+2. In the ignored directory `DAIKIN/src/miot_private/`, implement `port.cpp`
+   to provide `g3miot::authorizedPort()` returning a permanent SDK `Port`.
+   An optional `sdk.cmake` can add authorized sources/includes/libraries
+   to `${COMPONENT_LIB}`. Use the real SDK's registration and authenticated
+   session APIs; never manufacture a success result. SDK storage and
+   ownership of encrypted transport, GATT and advertising remain in the port.
+   Neither the G3 lab GATT nor a second controller is started in SDK mode.
+3. The port must marshal calls onto the serialized owner, including GATT
+   property reads (`Runtime::read`). On SDK unbind call
+   `Runtime::registrationLost()`. SDK poll and callback processing must be
+   bounded; SDK start/stop must only return after the documented transition,
+   and stop must not release callbacks prematurely or erase registration.
+4. Build locally with the repository's existing toolchain and locked frontend:
+   `cd DAIKIN && pio run -e bry88bba15g-miot-sdk`.
+   CMake refuses the private target if the private port or product mapping is
+   absent. Verify the SDK-linked image against the stock G3 budgets before
+   considering USB testing. Keep all private build outputs private; the public
+   workflow builds the separate lab target only, with no vendor SDK or identity.
+
+The runtime starts only when G3's memory policy admits it. The SDK worker
+runs independently from the main UART loop; it receives a fixed-size sensor
+snapshot, with a three-second exchange freshness limit. An explicit
+`mi_home.pair` command opens a two-minute registration window for an unbound
+SDK device once the radio is ready. The SDK performs actual registration;
+a successful command means only a window request was accepted. The window
+closes on timeout, registration, disable, weather/media pressure or shutdown,
+without automatically reopening. Registration is not erased by memory
+reclamation. If shutdown fails, the runtime reports memory **not settled**,
+blocks restart and requires recovery via reboot. A failed start also attempts
+cleanup. The existing telemetry lab continues to use its own GATT only when
+the private SDK target is not selected.
+
+中文版：新增独立 SDK 任务、传感器快照、授权会话回调、两分钟配对窗口及
+启停、注册和上报诊断。与原有 BLE 内存政策共用资源准入；Wi-Fi、天气、
+相册及 OTA 压力暂停 SDK，解绑清除上报历史而不是由应用层伪造绑定状态。
+SDK 端实际认证、密钥和广播仍必须由开发者获得的 SDK 实现。公开 CI 只运行
+便携宿主测试（模拟 SDK 回调）和公开实验固件编译；私有 SDK 固件尚未编译，
+不提供米家实际绑定。私有目标不能复用不具备合法授权的产品标识。

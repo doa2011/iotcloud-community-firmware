@@ -13,7 +13,7 @@ sys.path.insert(0, str(root / 'tools'))
 from frontend_release import fetch
 from check_version import resolve_version
 local = os.environ.get('PHICOMM_FRONTEND_SOURCE')
-lab = env['PIOENV'] == 'bry88bba15g-mi-home'
+lab = env['PIOENV'] in ('bry88bba15g-mi-home', 'bry88bba15g-miot-sdk')
 screen = lab or env['PIOENV'] == 'bry88bba15g'
 variant = 'hub' if env['PIOENV'] == 'bry88ab-hub' else 'full'
 
