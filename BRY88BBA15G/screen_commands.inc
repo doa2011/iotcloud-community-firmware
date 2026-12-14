@@ -393,9 +393,10 @@ static __attribute__((noinline)) const char *screenLegacyServicesCommand(
       return "busy";
     auto old = screenSchedule.rules[slot];
     r.last_fire = old.id == r.id ? old.last_fire : 0;
-    screenSchedule.rules[slot] = r;
+    const bool existed=screenSchedule.rules.get(slot)!=nullptr;
+    if(!screenSchedule.rules.set(slot,r))return "busy";
     if (!screenSave()) {
-      screenSchedule.rules[slot] = old;
+      if(existed)screenSchedule.rules.set(slot,old);else screenSchedule.rules.erase(slot);
       return "storage_error";
     }
     return "ok";
@@ -404,14 +405,16 @@ static __attribute__((noinline)) const char *screenLegacyServicesCommand(
     if (params.size() != 1 || !params["id"].is<uint32_t>())
       return "invalid_params";
     uint32_t id = params["id"];
-    for (auto &r : screenSchedule.rules)
-      if (id && r.id == id) {
+    for (unsigned i=0;i<REMINDER_MAX;i++)
+      if (id && screenSchedule.rules[i].id == id) {
+        auto &r=*screenSchedule.rules.get(i);
         auto old = r;
         r = {};
         if (!screenSave()) {
           r = old;
           return "storage_error";
         }
+        screenSchedule.rules.erase(i);
         return "ok";
       }
     return "not_found";
@@ -437,8 +440,9 @@ static __attribute__((noinline)) const char *screenLegacyServicesCommand(
     if (params.size() != 1 || !params["id"].is<uint32_t>())
       return "invalid_params";
     uint32_t id = params["id"];
-    for (auto &r : screenNotices)
-      if (r.id == id && id) {
+    for (unsigned i=0;i<REMINDER_MAX;i++)
+      if (screenNotices[i].id == id && id) {
+        auto &r=*screenNotices.get(i);
         bool old = r.unread;
         r.unread = false;
         if (!screenSave()) {

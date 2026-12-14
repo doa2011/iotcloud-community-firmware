@@ -140,12 +140,7 @@ key.mqtt=mqttConnected;key.hcho=hchoPresent;key.indicator=indicator;key.recovery
 }
 #ifdef IOTCLOUD_BRY88_SCREEN
 static bool encodeBusinessHttpEnvelope(const String &wire,String &http){
-  // Match ph_writer's map16 envelope exactly, including the zero count byte.
-  // Append the already encoded data directly: a temporary full envelope would
-  // require another contiguous allocation while video JPEG slots are resident.
-  static const char prefix[]={char(0xde),0,2,char(0xa4),'c','o','d','e',char(0xa2),'o','k',char(0xa4),'d','a','t','a',0};
-  return http.reserve(sizeof(prefix)-1+wire.length())&&
-    http.concat(prefix,sizeof(prefix)-1)&&http.concat(wire.c_str(),wire.length());
+  return HttpReadSnapshot::encodeEnvelope(wire,http);
 }
 #endif
 static bool pollBusinessStatusCache(uint32_t now){
@@ -163,10 +158,21 @@ static bool pollBusinessStatusCache(uint32_t now){
 #ifdef IOTCLOUD_BRY88_SCREEN
   // Only the encoded publication survives this call. Release its scratch pool
   // before weather admission; a resident 6 KiB pool can starve later TLS jobs.
-  DynamicJsonDocument businessStatusDocument(G3_BUSINESS_STATUS_JSON_CAPACITY);
+  // The complete production status fixture fits within 6400 B. Keep the
+  // audited maximum as a fallback for long strings/expanded configuration.
+  // Release the small pool before retrying the full allocation.
+  constexpr size_t compactPool=7168;
+  DynamicJsonDocument businessStatusDocument(compactPool);
 #endif
-  businessStatusDocument.clear();buildBusinessState(businessStatusDocument.to<JsonObject>(),now);
+  businessStatusDocument.clear();
+  if(businessStatusDocument.capacity())buildBusinessState(businessStatusDocument.to<JsonObject>(),now);
 #ifdef IOTCLOUD_BRY88_SCREEN
+  if(!businessStatusDocument.capacity()||businessStatusDocument.overflowed()){
+    businessStatusDocument=DynamicJsonDocument(0);
+    businessStatusDocument=DynamicJsonDocument(G3_BUSINESS_STATUS_JSON_CAPACITY);
+    if(!businessStatusDocument.capacity()){businessStatusBuildFailure=1;return false;}
+    buildBusinessState(businessStatusDocument.to<JsonObject>(),now);
+  }
   businessStatusPoolBytes=businessStatusDocument.memoryUsage();
   if(businessStatusDocument.overflowed()){++businessStatusPoolOverflows;businessStatusBuildFailure=1;return false;}
 #else
@@ -178,7 +184,9 @@ static bool pollBusinessStatusCache(uint32_t now){
   // Reuse the encoded value instead of copying the object tree and encoding
   // the same business data a second time for GET /status.
 #ifdef IOTCLOUD_BRY88_SCREEN
-  if(!encodeBusinessHttpEnvelope(wire,http)){businessStatusBuildFailure=4;return false;}
+  businessStatusDocument=DynamicJsonDocument(0);
+  // Both MQTT and UDP borrow the same publication; GET /status adds its
+  // envelope on demand. No duplicate encoded value survives the refresh.
 #else
   ph_writer envelope;if(!phw_init_capacity(&envelope,PH_WIRE_MSGPACK,n+64)){businessStatusBuildFailure=3;return false;}
   ph_buf cached={const_cast<char*>(wire.c_str()),wire.length(),wire.length()+1,nullptr,nullptr,0};
@@ -188,12 +196,20 @@ static bool pollBusinessStatusCache(uint32_t now){
   const bool complete=encoded&&http.reserve(encoded->len)&&http.concat(encoded->buf,encoded->len);
   ph_buf_free(encoded);if(!complete){businessStatusBuildFailure=4;return false;}
 #endif
-  if(!businessReadSnapshot.publish(std::move(wire),std::move(http),now,freshFor==0x7fffffffu?0:freshFor)){businessStatusBuildFailure=5;return false;}
+  if(!businessReadSnapshot.publish(std::move(wire),std::move(http),now,freshFor==0x7fffffffu?0:freshFor
+#ifdef IOTCLOUD_BRY88_SCREEN
+      ,true
+#endif
+      )){businessStatusBuildFailure=5;return false;}
   businessStatusBuildFailure=0;
   businessStatusKey=next;businessStatusInvalid=false;businessStatusReady=true;return true;
 }
 static const String &cachedBusinessState(){return businessReadSnapshot.data();}
+#ifdef IOTCLOUD_BRY88_SCREEN
+static String cachedHttpStatus(){String http;if(!encodeBusinessHttpEnvelope(cachedBusinessState(),http))return "{\"code\":\"busy\"}";return http;}
+#else
 static const String &cachedHttpStatus(){return businessReadSnapshot.envelope();}
+#endif
 static void state(JsonObject out){
   // Bootstrap is allowed before the first loop; normal reads only copy cache.
   if((!businessStatusReady||businessStatusInvalid)&&!pollBusinessStatusCache(millis()))return;
@@ -477,6 +493,11 @@ static String execute(const String &body,bool binary=true){
       data["weather_wait"]=screenWeatherMemoryWaiting;data["weather_busy"]=screenWeatherBusy;
       data["weather_album_deferred"]=screenWeatherAlbumDeferred();
       data["mi_home_pairing"]=g3sdk::available();
+      data["reminder_payload_bytes"]=screenSchedule.rules.payloadBytes()+screenNotices.payloadBytes();
+      data["relay_worker_running"]=screenRelayTask!=nullptr;
+      data["relay_worker_reclaims"]=screenRelayReclaims;
+      data["status_cache_bytes"]=cachedBusinessState().length();
+      data["status_json_used"]=businessStatusPoolBytes;
     }
 #endif
 #endif

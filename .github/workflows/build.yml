@@ -342,7 +342,7 @@ jobs:
           c++ -std=c++11 -Wall -Wextra -Werror -IDAIKIN/include DAIKIN/tests/g3_memory_policy.cpp -o build/g3-memory-policy
           build/g3-memory-policy
           c++ -std=gnu++11 -Wall -Wextra -Werror -Wno-missing-field-initializers -Wno-misleading-indentation -pthread -DPHICOMM_G3_BLE_LAB=1 -DIOTCLOUD_BRY88_SCREEN=1 -IDAIKIN/tests/ble_lab_stubs DAIKIN/tests/g3_ble_lifecycle.cpp DAIKIN/src/ble_lab/g3_ble_lab.cpp -o build/g3-ble-lifecycle
-          for scenario in normal init-fail adv-fail sync-timeout; do build/g3-ble-lifecycle "$scenario"; done
+          for scenario in normal field-profile init-fail adv-fail sync-timeout; do build/g3-ble-lifecycle "$scenario"; done
           c++ -std=c++11 -Wall -Wextra -Werror -IDAIKIN/include DAIKIN/tests/g3_miot.cpp -o build/g3-miot
           build/g3-miot
           c++ -std=c++11 -Wall -Wextra -Werror -IDAIKIN/include DAIKIN/tests/g3_miot_port.cpp -o build/g3-miot-port

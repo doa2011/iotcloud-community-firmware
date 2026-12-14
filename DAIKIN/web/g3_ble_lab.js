@@ -58,7 +58,12 @@
           tr('Host 剩余栈','Host stack margin')+': '+s.host_stack_free+' B',
           tr('天气等待 / 运行','Weather wait / busy')+': '+s.weather_wait+' / '+s.weather_busy,
           tr('相册模式暂停天气请求','Album defers weather requests')+': '+s.weather_album_deferred,
-          tr('命令等待内存','Command memory wait')+': '+s.command_memory_wait
+          tr('命令等待内存','Command memory wait')+': '+s.command_memory_wait,
+          ...(s.reminder_payload_bytes===undefined?[]:[
+            tr('提醒记录实际载荷','Reminder record payload')+': '+s.reminder_payload_bytes+' B',
+            tr('摄像头任务 / 回收次数','Camera worker / reclaims')+': '+s.relay_worker_running+' / '+s.relay_worker_reclaims,
+            tr('状态缓存 / JSON 已用','Status cache / JSON used')+': '+s.status_cache_bytes+' / '+s.status_json_used+' B'
+          ])
         ].join('\n');
       }
       async function refresh(){

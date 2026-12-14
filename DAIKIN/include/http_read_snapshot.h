@@ -18,12 +18,21 @@ class HttpReadSnapshot {
   bool hasDeadline_=false;
   std::atomic<uint32_t> unavailable_{0},expired_{0},contended_{0},allocationFailed_{0};
   String data_,envelope_;
+  bool compact_=false;
 public:
+  // Compact G3 snapshots hold the data map only. The fixed HTTP envelope is
+  // composed directly into the caller-owned response, never a second cache.
+  static bool encodeEnvelope(const String &wire,String &out){
+    static const char prefix[]={char(0xde),0,2,char(0xa4),'c','o','d','e',char(0xa2),'o','k',char(0xa4),'d','a','t','a'};
+    if(!wire.length()||!out.reserve(sizeof(prefix)+wire.length()))return false;
+    out="";
+    return out.concat(prefix,sizeof(prefix))&&out.concat(wire.c_str(),wire.length());
+  }
   // Called once during setup, before the HTTP task starts.
   bool begin(){mutex_=xSemaphoreCreateMutex();return mutex_!=nullptr;}
   void invalidate(){valid_.store(false,std::memory_order_release);}
   void refresh(uint32_t now){checkedAt_.store(now,std::memory_order_release);}
-  bool publish(String &&data,String &&envelope,uint32_t now,uint32_t freshFor=0){
+  bool publish(String &&data,String &&envelope,uint32_t now,uint32_t freshFor=0,bool compact=false){
     // A normal refresh prepares its replacement before acquiring this lock.
     // Contention must leave the previous complete publication readable.
     String previousData,previousEnvelope;
@@ -31,7 +40,7 @@ public:
     // Arduino String move assignment can copy and free a reusable buffer.
     // Retire the old strings first so all heap releases happen after unlock.
     previousData=std::move(data_);previousEnvelope=std::move(envelope_);
-    data_=std::move(data);envelope_=std::move(envelope);hasDeadline_=freshFor!=0;validUntil_=now+freshFor;refresh(now);
+    data_=std::move(data);envelope_=std::move(envelope);compact_=compact;hasDeadline_=freshFor!=0;validUntil_=now+freshFor;refresh(now);
     valid_.store(true,std::memory_order_release);xSemaphoreGive(mutex_);return true;
   }
   bool copy(String &out,bool envelope,uint32_t now){
@@ -43,9 +52,10 @@ public:
     if(!mutex_||xSemaphoreTake(mutex_,1)!=pdTRUE){++contended_;return false;}
     // Refreshing the owner lease cannot extend any sample's validity.
     if(hasDeadline_&&int32_t(now-validUntil_)>=0){++expired_;xSemaphoreGive(mutex_);return false;}
-    const String &source=envelope?envelope_:data_;
-    bool ok=valid_.load(std::memory_order_acquire)&&source.length()&&out.reserve(source.length());
-    if(ok){out="";ok=out.concat(source.c_str(),source.length());}
+    const String &source=envelope&&!compact_?envelope_:data_;
+    bool ok=valid_.load(std::memory_order_acquire)&&source.length();
+    if(ok&&envelope&&compact_)ok=encodeEnvelope(data_,out);
+    else if(ok){ok=out.reserve(source.length());if(ok){out="";ok=out.concat(source.c_str(),source.length());}}
     ok=ok&&valid_.load(std::memory_order_acquire);
     if(!ok){if(!valid_.load(std::memory_order_acquire))++unavailable_;else ++allocationFailed_;}
     xSemaphoreGive(mutex_);return ok;

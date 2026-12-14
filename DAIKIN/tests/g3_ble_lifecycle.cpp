@@ -183,6 +183,24 @@ int main(int argc,char**argv){
     poll(13200); // time since successful controller/host launch > 8 seconds
     assert(g3BleLabError()==ESP_ERR_TIMEOUT&&g3BleLabMemorySettled()&&!radio);
     assert(std::strcmp(g3BleLabLifecycle(),"failed")==0&&heap==idleHeap);
+  }else if(scenario=="field-profile"){
+    // User observation: 53156 -> 28036 after BLE start, transient low
+    // 13256 before reclaim. Model the original 14780 B pressure conservatively,
+    // with only 12 KiB of the estimated sparse-record saving credited.
+    credit(53156+12288-idleHeap);block=25600;
+    const unsigned baseline=heap.load();
+    startAt(100);
+    unsigned minHeap=heap.load();
+    for(unsigned t=5300;t<=1805300;t+=100){
+      const unsigned pressure=14780+((t%1000==300)?2048:0);
+      debit(pressure);block=12000;minHeap=std::min(minHeap,heap.load());
+      poll(t);credit(pressure);block=25600;
+      assert(g3BleLabAdvertising()&&radio&&g3BleLabStarts()==1&&g3BleLabStops()==0);
+    }
+    gap(BLE_GAP_EVENT_CONNECT,0,7);gap(BLE_GAP_EVENT_DISCONNECT,0,7);
+    poll(1805400);assert(radio);
+    offAt(1805500);assert(heap==baseline);
+    std::cout<<"30 min modeled field pressure, min "<<minHeap<<" B, one start/one explicit stop, no automatic reclaim\n";
   }else if(scenario=="normal"){
     startAt(100);
     assert(g3BleLabStarts()==1&&g3BleLabStops()==0&&heap==idleHeap-24576);

@@ -8,20 +8,20 @@
 #include "protocol/appearance.h"
 #include "protocol/display_policy.h"
 #include "protocol/scene.h"
-#include "protocol/services.h"
 #include "screen_album_policy.h"
+#include "screen_reminder_slots.h"
 
 /* Candidate state for validating a complete screen backup before changing
  * live configuration. This object is intentionally heap-allocated: the
- * reminder arrays and scene model together exceed the ESP32 loop-task stack.
+ * scene model alone exceeds the ESP32 loop-task stack.
  */
 struct ScreenConfigRestoreCandidate {
   screen_scene scene = {};
   display_policy policy = {};
   screen_appearance appearance = {};
   ScreenAlbumPolicy album = screenAlbumPolicyDefault();
-  reminder_schedule schedule = {};
-  reminder_notice notices[REMINDER_MAX] = {};
+  ScreenReminderSchedule schedule;
+  ScreenReminderNotices notices;
 };
 
 inline std::unique_ptr<ScreenConfigRestoreCandidate>
@@ -46,4 +46,11 @@ inline void screenConfigRestoreExchange(T &live, T &candidate) {
     std::memcpy(a + at, b + at, n);
     std::memcpy(b + at, scratch, n);
   }
+}
+
+inline void screenConfigRestoreExchange(ScreenReminderSchedule &a,ScreenReminderSchedule &b) {
+  std::swap(a,b);
+}
+inline void screenConfigRestoreExchange(ScreenReminderNotices &a,ScreenReminderNotices &b) {
+  std::swap(a,b);
 }

@@ -99,7 +99,12 @@ static void mqttEvent(void *,esp_event_base_t,int32_t eventId,void *eventData){
 }
 static void stopMqtt(){
   if(mqtt){esp_mqtt_client_stop(mqtt);esp_mqtt_client_destroy(mqtt);mqtt=nullptr;}
-  mqttConnected=false;mqttCommandReady=false;mqttOnline=false;for(auto &s:sessions)s=SensorSession();
+  mqttConnected=false;mqttCommandReady=false;mqttOnline=false;
+#ifdef IOTCLOUD_BRY88_SCREEN
+  for(auto &s:sessions)s.reset();
+#else
+  for(auto &s:sessions)s=SensorSession();
+#endif
   mqttReceiving=false;mqttReceived=0;mqttSensorCommand=false;
   portENTER_CRITICAL(&mqttMux);mqttQueued=false;
 #ifdef PHICOMM_G3_PUBLIC_BLE_MEMORY

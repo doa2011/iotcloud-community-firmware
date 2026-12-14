@@ -2,6 +2,8 @@
 #include <ArduinoJson.h>
 #include "frames.h"
 #include <algorithm>
+#include <memory>
+#include <new>
 #include <cassert>
 #include <cctype>
 #include <cstdio>
@@ -50,7 +52,9 @@ static uint32_t sensorBoot=1,sensorSequence=0;
 // legacy authenticated sensor path and must leave non-business packets to it.
 static bool lanBusinessPacket(const ph_value*,const char*,uint16_t){return false;}
 #include "../src/lan_pairing.inc"
+#define IOTCLOUD_BRY88_SCREEN 1
 #include "../src/sessions.inc"
+#undef IOTCLOUD_BRY88_SCREEN
 namespace remote {
 #define feature_lan_context remote_feature_lan_context
 #define lan_auth_peer remote_lan_auth_peer
@@ -78,7 +82,7 @@ int main(){
  sensorBoot=UINT32_MAX;for(auto &r:readings){r.received=true;r.at=now;}readings[TEMPERATURE].value=-3.125f;readings[HUMIDITY].value=45.5f;readings[PM25].value=12.125f;readings[HCHO].value=.123f;readings[CO2].value=625;
  lan_packet read={};read.op=LAN_READ;strcpy(read.src,"aabbccddee01");strcpy(read.dst,deviceId.c_str());read.boot=UINT32_MAX;read.id=0x80000000;memset(read.token,0xab,16);
  assert(deliver(R"({"v":2,"op":"read","src":"aabbccddee01","token":"abababababababababababababababab"})").empty());assert(deliver(R"({"op":"auth_pair","src":"aabbccddee01","password":""})").empty());
- assert(deliver(encode(read)).empty());assert(sessionGrant(grant("abababababababababababababababab")));
+ assert(deliver(encode(read)).empty());assert(!sessionAt(0));assert(sessionGrant(grant("abababababababababababababababab")));assert(sessionAt(0)&&!sessionAt(1));
  lan_packet sample;auto wire=deliver(encode(read));assert(lan_decode(wire.data(),wire.size(),&sample));assert(sample.boot==UINT32_MAX&&sample.id==0x80000000&&sample.sample.fields==31);assert(sample.sample.value[0]==-3125&&sample.sample.value[1]==45500&&sample.sample.value[2]==12125&&sample.sample.value[3]==123000&&sample.sample.value[4]==625);
  now+=1000;wire=deliver(encode(read));assert(lan_decode(wire.data(),wire.size(),&sample)&&sample.sample.age_ms[0]==1000);
  readings[HCHO].received=false;wire=deliver(encode(read));assert(lan_decode(wire.data(),wire.size(),&sample)&&!(sample.sample.fields&8));
@@ -136,4 +140,5 @@ int main(){
  puts("in-flight selected IP survives poll; same-key no-op persists new fixed pin PASS");
  configRecovery=true;assert(deliver(encode(read)).empty());assert(deliver(pair).empty());assert(deliver(authPacket("auth_resume",peer,"key",key.c_str())).empty());configRecovery=false;
  puts("production DAIKIN native v3/auth pairing interop PASS");
+ now+=1800001;pollSessions();for(unsigned i=0;i<4;i++)assert(!sessionAt(i));
 }

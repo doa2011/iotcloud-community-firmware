@@ -3,7 +3,7 @@
 #include <cassert>
 #include <cstdio>
 
-static_assert(sizeof(ScreenConfigRestoreCandidate) > 16 * 1024,
+static_assert(sizeof(ScreenConfigRestoreCandidate) > 8 * 1024,
               "Restore candidate must stay off the ESP32 loop-task stack");
 
 int main() {
@@ -17,8 +17,10 @@ int main() {
   candidate->album = screenAlbumPolicyDefault();
   candidate->album.brightness = 42;
   candidate->schedule.timezone = 480;
-  candidate->schedule.rules[REMINDER_MAX - 1].id = 32;
-  candidate->notices[REMINDER_MAX - 1].id = 0x80000020u;
+  assert(candidate->schedule.rules.ensure(REMINDER_MAX-1));
+  candidate->schedule.rules.get(REMINDER_MAX-1)->id=32;
+  assert(candidate->notices.ensure(REMINDER_MAX-1));
+  candidate->notices.get(REMINDER_MAX-1)->id=0x80000020u;
 
   assert(candidate->scene.revision == 7);
   assert(candidate->schedule.rules[REMINDER_MAX - 1].id == 32);
@@ -34,7 +36,8 @@ int main() {
   live->album = screenAlbumPolicyDefault();
   live->album.brightness = 18;
   live->schedule.timezone=60;
-  live->notices[REMINDER_MAX-1].id=42;
+  assert(live->notices.ensure(REMINDER_MAX-1));
+  live->notices.get(REMINDER_MAX-1)->id=42;
   auto exchange = [&]() {
     screenConfigRestoreExchange(live->scene,candidate->scene);
     screenConfigRestoreExchange(live->policy,candidate->policy);

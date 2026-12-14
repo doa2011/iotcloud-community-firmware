@@ -63,8 +63,11 @@ static screen_scene screenScene;
 static uint32_t screenSyncSize = SCENE_BYTES;
 #include "layout_upload.h"
 static ScreenLayoutUpload screenLayoutUpload;
-static reminder_schedule screenSchedule = {};
-static reminder_notice screenNotices[REMINDER_MAX] = {};
+#include "screen_reminder_slots.h"
+static ScreenReminderSchedule screenSchedule;
+static ScreenReminderNotices screenNotices;
+// A failed boot allocation must not overwrite the unmaterialized records.
+static bool screenReminderLoadFailed=false;
 static screen_weather screenWeather = {};
 static constexpr size_t screenWeatherConfigBytes = 1536;
 static DynamicJsonDocument screenWeatherConfig(screenWeatherConfigBytes), screenSavedSettings(1024);
@@ -238,6 +241,7 @@ static String screenSceneBase64() {
   return result;
 }
 static bool screenSave() {
+  if(screenReminderLoadFailed){screenStorageError="reminder_load_incomplete";return false;}
   if (!screenStoreAvailable || !screenStoreMutex)
     return false;
   if (xSemaphoreTake(screenStoreMutex, 0) != pdTRUE) {
@@ -511,20 +515,26 @@ static void screenLoad() {
           r.last_fire = o["last_fire"] | 0u;
           bry::textCopy(r.title, sizeof(r.title), o["title"] | "");
           bry::textCopy(r.text, sizeof(r.text), o["text"] | "");
-          if (reminder_validate(&r))
-            screenSchedule.rules[index++] = r;
+          if (reminder_validate(&r)) {
+            if(!screenSchedule.rules.set(index++,r)){
+              screenReminderLoadFailed=true;screenConfigLoadError="reminder_allocation_failed";break;
+            }
+          }
         }
         index = 0;
         for (JsonObjectConst o : doc["notices"].as<JsonArrayConst>()) {
           if (index >= REMINDER_MAX)
             break;
-          reminder_notice &r = screenNotices[index++];
+          reminder_notice r = {};
           r.id = o["id"] | 0u;
           r.at = o["at"] | 0u;
           r.wake = o["wake"] | 0;
           r.unread = o["unread"] | false;
           bry::textCopy(r.title, sizeof(r.title), o["title"] | "");
           bry::textCopy(r.text, sizeof(r.text), o["text"] | "");
+          if(r.id&&!screenNotices.set(index++,r)){
+            screenReminderLoadFailed=true;screenConfigLoadError="notice_allocation_failed";break;
+          }
           if (r.id >= screenNoticeId)
             screenNoticeId = r.id == UINT32_MAX ? 0x80000000u : r.id + 1;
         }
@@ -688,7 +698,11 @@ static bool screenNotice(uint32_t id, const char *title, const char *text,
   }
   if (slot == REMINDER_MAX)
     return false;
-  reminder_notice previous = screenNotices[slot], &r = screenNotices[slot];
+  const bool existed=screenNotices.get(slot)!=nullptr;
+  reminder_notice previous=screenNotices[slot];
+  auto *stored=screenNotices.ensure(slot);
+  if(!stored)return false;
+  auto &r=*stored;
   r = {};
   r.id = id;
   r.at = time(nullptr);
@@ -697,7 +711,7 @@ static bool screenNotice(uint32_t id, const char *title, const char *text,
   bry::textCopy(r.title, sizeof(r.title), title);
   bry::textCopy(r.text, sizeof(r.text), text);
   if (!screenSave()) {
-    r = previous;
+    if(existed)r=previous;else screenNotices.erase(slot);
     return false;
   }
   screenNoticeWire(r);
@@ -743,8 +757,8 @@ static void screenServicesStatus(JsonObject s) {
   screenPageStatus(s.createNestedObject("page"));
   screenPolicyGet(s.createNestedObject("display"));
   unsigned unread = 0;
-  for (auto &r : screenNotices)
-    unread += r.unread;
+  for (unsigned i=0;i<REMINDER_MAX;i++)
+    unread += screenNotices[i].unread;
   s["unread_reminders"] = unread;
   JsonObject ota = s.createNestedObject("ota");
   ota["state"] = screenImage.state;
@@ -861,17 +875,16 @@ static void screenServicesPoll(uint32_t now) {
   uint32_t previous[REMINDER_MAX];
   for (unsigned i = 0; i < REMINDER_MAX; i++)
     previous[i] = screenSchedule.rules[i].last_fire;
-  unsigned count =
-      reminder_due(&screenSchedule, epoch, epoch >= 1700000000u, ids);
+  unsigned count=screenSchedule.due(epoch,epoch>=1700000000u,ids);
   uint32_t due[REMINDER_MAX];
   for (unsigned i = 0; i < REMINDER_MAX; i++) {
     due[i] = screenSchedule.rules[i].last_fire;
-    screenSchedule.rules[i].last_fire = previous[i];
+    if(auto *r=screenSchedule.rules.get(i))r->last_fire=previous[i];
   }
   for (unsigned i = 0; i < count; i++)
-    for (auto &r : screenSchedule.rules)
-      if (r.id == ids[i]) {
-        unsigned ruleIndex = &r - screenSchedule.rules;
+    for (unsigned ruleIndex=0;ruleIndex<REMINDER_MAX;ruleIndex++)
+      if (screenSchedule.rules[ruleIndex].id == ids[i]) {
+        auto &r=*screenSchedule.rules.get(ruleIndex);
         r.last_fire = due[ruleIndex];
         if (!screenNotice(r.id, r.title, r.text,
                           r.wake == REM_INHERIT ? screenSchedule.wake
@@ -882,7 +895,7 @@ static void screenServicesPoll(uint32_t now) {
           screenSchedule.started = started;
           for (unsigned j = 0; j < REMINDER_MAX; j++)
             if (screenSchedule.rules[j].id == r.id)
-              screenSchedule.rules[j].last_fire = previous[j];
+              screenSchedule.rules.get(j)->last_fire = previous[j];
         }
       }
   if (screenBridge.capabilities & SCREEN_CAP_SERVICES) {

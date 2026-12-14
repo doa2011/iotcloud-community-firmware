@@ -337,6 +337,9 @@ int main(){
  const String wire=cachedBusinessState(),http=cachedHttpStatus();
 #ifdef IOTCLOUD_BRY88_SCREEN
  exactBusinessEnvelope(wire,http);envelopeFixtures();
+ assert(businessReadSnapshot.envelope().length()==0);
+ String compactHttp;assert(businessReadSnapshot.copy(compactHttp,true,clockMs));
+ exactBusinessEnvelope(wire,compactHttp);
 #endif
  clockMs+=1000;assert(pollBusinessStatusCache(clockMs));assert(businessStatusBuilds==count);
  assert(cachedBusinessState()==wire&&cachedHttpStatus()==http);

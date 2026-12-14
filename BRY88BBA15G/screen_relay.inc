@@ -2,6 +2,7 @@
  * Only the current JPEG and the latest complete pending JPEG are forwarded. */
 #include "screen_latest_frame.h"
 #include <freertos/queue.h>
+#include "screen_relay_retire.h"
 struct ScreenRelayItem {
   uint32_t connection = 0;
   uint16_t size = 0;
@@ -10,6 +11,9 @@ struct ScreenRelayItem {
 };
 static QueueHandle_t screenRelayJobs = nullptr, screenRelayResults = nullptr;
 static TaskHandle_t screenRelayTask = nullptr;
+static ScreenRelayLifetime screenRelayLifetime;
+static constexpr uint8_t SCREEN_RELAY_RETIRE=255;
+static unsigned screenRelayReclaims=0;
 // One worker writes these aligned counters; status reads are diagnostic only.
 static volatile uint32_t screenRelayIdleWaits = 0, screenRelayPollWakeups = 0,
                          screenRelayJobsHandled = 0;
@@ -20,6 +24,7 @@ static volatile uint32_t screenRelayReceived = 0, screenRelayReplaced = 0,
   screenRelayMaxAge = 0, screenRelayBufferBytes = 0, screenRelayPeakBytes = 0;
 static void screenRelayPowerStatus(JsonObject pm, bool detailed) {
   pm["relay_worker_running"] = screenRelayTask != nullptr;
+  if(detailed)pm["relay_worker_reclaims"]=screenRelayReclaims;
   pm["relay_idle_blocked"] = screenRelayIdleBlocked;
   pm["relay_idle_waits"] = screenRelayIdleWaits;
   pm["relay_timed_poll_wakeups"] = screenRelayPollWakeups;
@@ -44,7 +49,7 @@ static struct {
   bool pending = false;
   ScreenRelayItem item;
 } screenRelay;
-static void screenRelayWorker(void *) {
+static void screenRelayRun() {
   WiFiClient plain;
   WiFiClientSecure secure;
   Client *socket = nullptr;
@@ -88,6 +93,9 @@ static void screenRelayWorker(void *) {
     screenRelayIdleBlocked = false;
     if (received == pdTRUE) {
       screenRelayJobsHandled++;
+      if(job.op==SCREEN_RELAY_RETIRE){
+        plain.stop();secure.stop();latest.clear();status();return;
+      }
       if (job.op == MEDIA_NET_OPEN) {
         plain.stop();
         secure.stop();
@@ -183,22 +191,37 @@ static void screenRelayWorker(void *) {
     }
   }
 }
+static void screenRelayWorker(void *) {
+  screenRelayRun(); // all local C++ owners destruct before completion
+  screenRelayLifetime.workerFinished();
+  vTaskDelete(nullptr);
+}
+static void screenRelayDestroyQueues(){
+  if(screenRelayJobs){vQueueDelete(screenRelayJobs);screenRelayJobs=nullptr;}
+  if(screenRelayResults){vQueueDelete(screenRelayResults);screenRelayResults=nullptr;}
+}
+static void screenRelayReap(){
+  if(!screenRelayLifetime.canReap())return;
+  screenRelayDestroyQueues();screenRelayTask=nullptr;
+  screenRelayLifetime.reset();++screenRelayReclaims;
+}
 static bool screenRelayInit() {
+  screenRelayReap();
   if (screenRelayTask)
-    return true;
+    return !screenRelayLifetime.retiring();
   if (ESP.getFreeHeap() < 49152)
     return false;
   if (!screenRelayJobs)
     screenRelayJobs = xQueueCreate(4, sizeof(ScreenRelayItem));
   if (!screenRelayResults)
     screenRelayResults = xQueueCreate(2, sizeof(ScreenRelayItem));
-  return screenRelayJobs && screenRelayResults &&
-         xTaskCreate(screenRelayWorker, "screen_tcp", 8192, nullptr, 1,
-                     &screenRelayTask) == pdPASS;
+  if(screenRelayJobs&&screenRelayResults&&
+     xTaskCreate(screenRelayWorker,"screen_tcp",8192,nullptr,1,&screenRelayTask)==pdPASS)return true;
+  screenRelayTask=nullptr;screenRelayDestroyQueues();return false;
 }
 static bool screenRelayJob(unsigned op, uint32_t connection,
                            const void *p = nullptr, size_t n = 0) {
-  if (!screenRelayJobs || n > MEDIA_CHUNK)
+  if (!screenRelayJobs || screenRelayLifetime.retiring() || n > MEDIA_CHUNK)
     return false;
   ScreenRelayItem job;
   job.op = op;
@@ -253,6 +276,10 @@ static void screenRelayPacket(unsigned channel, uint32_t sequence,
     if (p[5] > 1 || p[6] > 1 || !(p[7] | p[8] << 8) || !hostSize ||
         hostSize > 128 || p[n - 1] || !memchr(p + 9, 0, hostSize))
       return;
+    screenRelayReap();
+    // Do not acknowledge or reject an OPEN arriving during teardown. The
+    // MCU's normal stop-and-wait retry can start a fresh worker after reaping.
+    if(screenRelayLifetime.retiring())return;
     if (!screenRelayInit()) {
       uint8_t error[5] = {MEDIA_NET_ERROR};
       media_put32(error + 1, connection);
@@ -282,6 +309,8 @@ static void screenRelayPacket(unsigned channel, uint32_t sequence,
   }
 }
 static void screenRelayPoll(uint32_t now) {
+  screenRelayReap();
+  if(screenRelayLifetime.retiring())return;
   if (screenRelay.closing &&
       screenRelayJob(MEDIA_NET_CLOSE, screenRelay.closing))
     screenRelay.closing = 0;
@@ -324,4 +353,10 @@ static void screenRelayPoll(uint32_t now) {
       screenRelay.attempts++;
     }
   }
+  // Retire only after the owner has closed the logical connection and
+  // consumed its pending result. FIFO ordering puts RETIRE behind CLOSE.
+  const bool idle=screenRelayTask&&!screenRelay.connection&&!screenRelay.closing&&
+      !screenRelay.pending&&uxQueueMessagesWaiting(screenRelayResults)==0;
+  if(screenRelayLifetime.idleReady(now,idle)&&
+      screenRelayJob(SCREEN_RELAY_RETIRE,0))screenRelayLifetime.queuedRetire();
 }

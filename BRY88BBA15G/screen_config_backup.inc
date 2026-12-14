@@ -60,21 +60,23 @@ static void screenConfigBackupRuntimeReset() {
   screenWeatherStockPending = true;
   screenWeatherError = "";
   screenNoticeId = 0x80000000u;
-  for (const auto &r : screenNotices)
+  for (unsigned i=0;i<REMINDER_MAX;i++){
+    const auto &r=screenNotices[i];
     if (r.id >= screenNoticeId)
       screenNoticeId = r.id == UINT32_MAX ? 0x80000000u : r.id + 1;
+  }
   invalidateBusinessStatusCache();
 }
 static bool screenConfigBackupSnapshotApply(bool persist) {
   if (!screenBackupSnapshot || !screenBackupSnapshot->state)
     return false;
-  const auto &old = *screenBackupSnapshot->state;
+  auto &old = *screenBackupSnapshot->state;
   screenScene = old.scene;
   screenDisplayPolicy = old.policy;
   screenAppearance = old.appearance;
   screenAlbumPolicy = old.album;
-  screenSchedule = old.schedule;
-  memcpy(screenNotices, old.notices, sizeof(screenNotices));
+  screenConfigRestoreExchange(screenSchedule,old.schedule);
+  screenConfigRestoreExchange(screenNotices,old.notices);
   screenStartupAuto = screenBackupSnapshot->startupAuto;
   if (!screenWeatherConfig.set(screenBackupSnapshot->weather) ||
       !screenSavedSettings.set(screenBackupSnapshot->settings) ||
@@ -327,7 +329,7 @@ static const char *screenConfigBackupRestore(DynamicJsonDocument &envelope, Stri
       return "invalid_backup";
     for (unsigned i = 0; i < index; ++i)
       if (next->schedule.rules[i].id == r.id) return "invalid_backup";
-    next->schedule.rules[index++] = r;
+    if(!next->schedule.rules.set(index++,r))return "busy";
   }
   index = 0;
   for (JsonObjectConst o : backup["notices"].as<JsonArrayConst>()) {
@@ -345,7 +347,7 @@ static const char *screenConfigBackupRestore(DynamicJsonDocument &envelope, Stri
       return "invalid_backup";
     for (unsigned i = 0; i < index; ++i)
       if (next->notices[i].id == r.id) return "invalid_backup";
-    next->notices[index++] = r;
+    if(!next->notices.set(index++,r))return "busy";
   }
 
   if (backup.containsKey("album") &&
