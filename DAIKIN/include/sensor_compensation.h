@@ -18,6 +18,34 @@ inline uint16_t compensateCo2(uint16_t raw,float rawTemperature,bool freshTemper
   const float p=raw<400?400:(raw>3000?3000:raw);
   return uint16_t(fminf(3000.0f,fmaxf(400.0f,p*stockTemperatureFactor(rawTemperature,freshTemperature))));
 }
+// MIoT-only climate correction adapted from the non-commercial airm_daikin_ss006
+// v6+ calibration notes. Do not apply this on top of another corrected sample.
+// Magnus-Tetens saturation vapour pressure; temperature offset is board-specific.
+inline double magnusSaturationPressure(float celsius) {
+  return 0.61078 * exp(17.27 * double(celsius) / (double(celsius) + 237.3));
+}
+inline bool compensateClimateMagnus(float rawTemperature,float rawHumidity,
+                                    float temperatureOffset,float humidityMultiplierMax,
+                                    float &environmentTemperature,float &environmentHumidity) {
+  if(!isfinite(rawTemperature)||!isfinite(rawHumidity)||
+     !isfinite(temperatureOffset)||!isfinite(humidityMultiplierMax)||
+     rawTemperature< -40.0f||rawTemperature>85.0f||
+     rawHumidity<0.0f||rawHumidity>100.0f||
+     temperatureOffset<0.0f||temperatureOffset>15.0f||
+     humidityMultiplierMax<1.0f||humidityMultiplierMax>2.0f)
+    return false;
+  const float corrected=rawTemperature-temperatureOffset;
+  if(corrected<=-100.0f||corrected>=200.0f)return false;
+  const double rawPsat=magnusSaturationPressure(rawTemperature);
+  const double envPsat=magnusSaturationPressure(corrected);
+  if(!isfinite(rawPsat)||!isfinite(envPsat)||envPsat<=0.0)return false;
+  double multiplier=rawPsat/envPsat;
+  if(!isfinite(multiplier)||multiplier<=0.0)return false;
+  if(multiplier>humidityMultiplierMax)multiplier=humidityMultiplierMax;
+  environmentTemperature=corrected;
+  environmentHumidity=float(fmin(100.0,fmax(0.0,double(rawHumidity)*multiplier)));
+  return isfinite(environmentHumidity);
+}
 inline float compensateHcho(uint16_t ppb) {
   const float x=ppb/1000.0f*1.25f;
   const float corrected=x<=0.075f?x*1.3f-0.0225f:x*1.25f-0.02f;
