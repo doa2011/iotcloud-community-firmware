@@ -280,6 +280,14 @@ static g3miot::Snapshot g3MiotSnapshot(uint32_t now){
 static void g3MiotDiagnostics(JsonObject data){
   const auto p=g3miot::productProfile();
   const auto sample=g3MiotSnapshot(millis());
+#ifdef PHICOMM_G3_MIOT_RESEARCH
+  const auto mappedSample=g3miot::researchSnapshot(sample);
+  data["tvoc_mg_per_ppb"]=g3miot::researchTvocMgPerPpb;
+  data["tvoc_mapping"]="estimated_isobutylene_equivalent";
+  data["aqi_mapping"]="instant_pm25_index";
+#else
+  const auto &mappedSample=sample;
+#endif
   const bool configured=g3miot::validProfile(p);
   const auto sdk=g3sdk::status();
 #ifdef PHICOMM_G3_MIOT_RESEARCH
@@ -318,7 +326,11 @@ static void g3MiotDiagnostics(JsonObject data){
       row["siid"]=prop.siid;row["piid"]=prop.piid;
       row["notify"]=prop.notify;
       g3miot::Value value{};
-      if(g3miot::convert(prop,sample,value)==g3miot::Result::Ok)
+      #ifdef PHICOMM_G3_MIOT_RESEARCH
+       if(field==g3miot::Field::PM25)row["mapped_unit"]="AQI estimate";
+       if(field==g3miot::Field::TVOC)row["mapped_unit"]="mg/m3 estimate";
+#endif
+       if(g3miot::convert(prop,mappedSample,value)==g3miot::Result::Ok)
         row["mapped_value"]=value.number;
       else row["mapped_value"]=nullptr;
     }

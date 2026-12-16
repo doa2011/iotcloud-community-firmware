@@ -85,8 +85,13 @@ void poll(bool allow,const g3miot::Snapshot &sample){
   if(!available())return;
   const auto now=nowMs();
   permitted=allow&&desired;
+#ifdef PHICOMM_G3_MIOT_RESEARCH
+  const auto mapped=g3miot::researchSnapshot(sample);
+#else
+  const auto &mapped=sample;
+#endif
   portENTER_CRITICAL(&mux);
-  input.sample=sample;input.capturedAt=now;
+  input.sample=mapped;input.capturedAt=now;
   if(!permitted)input.pair=false;
   portEXIT_CRITICAL(&mux);
   if(!permitted||active||status().life==g3miot::Life::Failed)return;

@@ -73,7 +73,7 @@
         const state=await command('mi_home.get');
         pair.hidden=!state.pairing_supported;
         pair.disabled=!state.pairing_supported||!ble.ready||!state.registration_known||state.registered||state.pairing_window;
-        if(state.backend==='community_research')note.textContent=tr('自有设备非商业实验，仅上报温湿度、CO₂、电量。启用并等待就绪后开启配对窗口；重启关闭。','Noncommercial test on your own device. Temperature, humidity, CO₂ and battery reporting only. Enable, wait, then open pairing. Off after reboot.');
+        if(state.backend==='community_research')note.textContent=tr('自有设备非商业实验，仅上报温湿度、CO₂、PM2.5 折算 AQI 和估算 TVOC。启用并等待就绪后开启配对窗口；重启关闭。','Noncommercial test on your own device. Temperature, humidity, CO₂, estimated AQI and TVOC reporting only. Enable, wait, then open pairing. Off after reboot.');
         else if(state.pairing_supported)note.textContent=tr('启用后等待蓝牙就绪，再开启两分钟米家配对窗口。资源不足时暂停，重启关闭。','Enable, wait until BLE is ready, then open a two-minute Mi Home pairing window. Paused under resource pressure; off after reboot.');
 
         miot.textContent=[
@@ -86,7 +86,7 @@
           ]:[]),
           state.profile_configured?tr('已配置属性实例','Property profile configured'):tr('未配置产品实例','No product profile'),
           ...state.properties.map(p=>p.name+': '+(p.valid?Number(p.value).toLocaleString('en-US',{maximumFractionDigits:2,useGrouping:false})+' '+p.unit:tr('无有效数据','Unavailable'))+
-            (p.siid?' ['+p.siid+'/'+p.piid+']':''))
+            (p.siid?' ['+p.siid+'/'+p.piid+']':'')+(p.mapped_unit?' → '+(p.mapped_value??'—')+' '+p.mapped_unit:''))
         ].join('\n');
       }
       load.onclick=()=>run(load,refresh);

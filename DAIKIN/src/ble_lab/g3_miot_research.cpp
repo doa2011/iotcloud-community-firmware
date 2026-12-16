@@ -27,7 +27,7 @@ extern "C" void miot_port_esp32_crypto_deinit(void);
 namespace g3miot {
 namespace {
 constexpr uint16_t none=BLE_HS_CONN_HANDLE_NONE;
-constexpr char ns[]="g3miotlab";
+constexpr char ns[]="g3miotair";
 struct Stored {
   uint32_t version=1;
   uint32_t highWater=0;
@@ -45,7 +45,8 @@ class ResearchPort final : public Port {
   Stored stored_{};
   uint32_t next_=0,end_=0,seen_=0,lastAdv_=0;
   uint16_t tid_=0,ownerPeer_=none;
-  uint8_t own_=0,mac_[6]={},slot_=0;
+  uint8_t own_=0,mac_[6]={};
+  ResearchWheel wheel_;
   bool controller_=false,hci_=false,hostInit_=false,window_=false,bound_=false,session_=false;
   bool haveStored_=false,storeError_=false,adv_=false;
   std::atomic<bool> synced_{false},exited_{true},reset_{false};
@@ -103,7 +104,7 @@ class ResearchPort final : public Port {
     for(unsigned attempt=0;attempt<3;++attempt){
       if(ownerPeer_==none||peer_!=ownerPeer_||generation_!=seen_||!handles_[channel])return -1;
       auto *om=ble_hs_mbuf_from_flat(d,n);
-      if(om){rc=ble_gatts_notify_custom(ownerPeer_,handles_[channel],om);if(!rc)return 0;}
+      if(om){rc=ble_gattc_notify_custom(ownerPeer_,handles_[channel],om);if(!rc)return 0;}
       vTaskDelay(pdMS_TO_TICKS(10));
     }
     return rc;
@@ -179,22 +180,26 @@ class ResearchPort final : public Port {
   }
   bool advertisingFrame(){
     if(!synced_||peer_!=none||(!window_&&!bound_)){stopAdv();return true;}
-    if(uint32_t(ms()-lastAdv_)<1500&&ble_gap_adv_active()){adv_=true;return true;}
+    if(uint32_t(ms()-lastAdv_)<(bound_?wheel_.interval():1500)&&ble_gap_adv_active()){adv_=true;return true;}
     lastAdv_=ms();
     uint8_t sd[26]={0x95,0xfe};int n=-1;
+    unsigned transmitted=99;float sentValue=NAN;
     if(!bound_){
       // Standard upstream unbound discovery; only during explicit pairing.
       n=miot_beacon_frame_unbound(researchPid,mac_,0x30,0x58,0x10,uint8_t(ms()/1500),sd+2,sizeof(sd)-2);
     }else{
       const auto profile=researchProfile();miot_beacon_cfg_t cfg{};cfg.pid=researchPid;
       memcpy(cfg.mac_air,mac_,6);memcpy(cfg.beacon_key,stored_.id.bind_key,16);
-      for(size_t i=0;i<profile.size;++i){
-        const auto &prop=profile.properties[slot_++%profile.size];Value v{};
+      Value gas{};
+      const bool gasValid=runtime_->localRead(3,1031,gas)==Result::Ok;
+      for(unsigned i=0;i<4;++i){
+        unsigned j=wheel_.select(lastAdv_,gasValid,gas.number);
+        const auto &prop=profile.properties[j];Value v{};
         if(runtime_->localRead(prop.siid,prop.piid,v)!=Result::Ok)continue;
-        // Single property per frame. Float needs no-MAC format to fit legacy ADV.
+        // Single property per frame; no-MAC floats fit the 31-byte legacy ADV.
         n=encodeBeacon(*runtime_,cfg,researchObject(prop.siid,prop.piid),v,
           v.format!=Format::Float,reserveCb,this,sd+2,sizeof(sd)-2);
-        if(n>0)break;
+        if(n>0){transmitted=j;sentValue=v.number;break;}
       }
     }
     if(n<=0){stopAdv();return !storeError_;}
@@ -207,15 +212,15 @@ class ResearchPort final : public Port {
     response.name_len=sizeof(name)-1;response.name_is_complete=1;
     if(ble_gap_adv_rsp_set_fields(&response))return false;
     ble_gap_adv_params params={};params.conn_mode=BLE_GAP_CONN_MODE_UND;params.disc_mode=BLE_GAP_DISC_MODE_GEN;
-    params.itvl_min=800;params.itvl_max=960;
+    params.itvl_min=wheel_.gasActive()?160:800;params.itvl_max=wheel_.gasActive()?240:960;
     if(ble_gap_adv_start(own_,nullptr,BLE_HS_FOREVER,&params,gap,this))return false;
-    adv_=true;return true;
+    adv_=true;if(transmitted!=99)wheel_.sent(lastAdv_,transmitted,sentValue);return true;
   }
 public:
   bool start(Runtime &rt)override{
     self=this;runtime_=&rt;window_=bound_=session_=adv_=storeError_=false;
     peer_=none;ownerPeer_=none;reset_=synced_=false;exited_=true;
-    lastAdv_=0;slot_=0;
+    lastAdv_=0;wheel_.reset();
     rx_=xQueueCreate(12,sizeof(Rx));if(!rx_)return false;
     wire_=new(std::nothrow) WireSession(rt);if(!wire_)return false;
     esp_bt_controller_config_t config=BT_CONTROLLER_INIT_CONFIG_DEFAULT();
