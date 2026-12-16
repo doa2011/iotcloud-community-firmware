@@ -3,25 +3,25 @@
 #include <stdio.h>
 
 int main() {
-  // Independently evaluated stock-firmware equations (Celsius / percent RH).
-  const float cases[][4]={{30,40,25.1f,48.88305f},{25,40,20.1f,49.86937f},
-                         {33.7f,40,28.8f,48.2684f}};
-  for(const auto &v:cases){
-    float t,h;assert(daikin::compensateClimate(v[0],v[1],t,h));
-    assert(fabsf(t-v[2])<0.0001f && fabsf(h-v[3])<0.002f);
-  }
-  for(int t=-40;t<=85;t++)for(int h=0;h<=100;h++){
-    float ct,ch;assert(daikin::compensateClimate(t,h,ct,ch));
+  // Global AIRM-style Magnus correction: 29.6C / 53% with 4.2C offset.
+  float t,h;
+  assert(daikin::compensateClimate(29.6f,53.0f,t,h,4.2f,1.40f));
+  assert(fabsf(t-25.4f)<0.0001f);
+  const double psRaw=daikin::magnusSaturationPressure(29.6f);
+  const double psEnv=daikin::magnusSaturationPressure(25.4f);
+  const float expected=float(fmin(100.0,fmax(0.0,53.0*fmin(1.40,psRaw/psEnv))));
+  assert(fabsf(h-expected)<0.001f);
+  // All valid raw operating points remain finite and physically bounded.
+  for(int rawT=-40;rawT<=85;rawT++)for(int rawH=0;rawH<=100;rawH++){
+    float ct,ch;assert(daikin::compensateClimate(rawT,rawH,ct,ch));
     assert(isfinite(ct)&&isfinite(ch)&&ch>=0&&ch<=100);
   }
-  float t,h;
-  assert(daikin::compensateClimate(30,40,t,h,0,5));
-  assert(t==30 && h>40 && h<42);
-  assert(!daikin::compensateClimate(30,40,t,h,21,0));
-  assert(!daikin::compensateClimate(30,40,t,h,4.9f,NAN));
+  assert(!daikin::compensateClimate(30,40,t,h,16,1.4f));
+  assert(!daikin::compensateClimate(30,40,t,h,4.2f,0.9f));
+  assert(!daikin::compensateClimate(30,40,t,h,4.2f,NAN));
   assert(!daikin::compensateClimate(NAN,40,t,h));
   assert(!daikin::compensateClimate(25,INFINITY,t,h));
   assert(!daikin::compensateClimate(25,-1,t,h));
   assert(!daikin::compensateClimate(126,40,t,h));
-  puts("stock climate vectors, operating range and invalid inputs PASS");
+  puts("global Magnus climate correction and invalid-input tests PASS");
 }
