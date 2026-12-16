@@ -16,20 +16,28 @@ inline double saturationPressure(float celsius) {
     +0.0004287300107534975*(pow(10.0,4.76954984664917*(1.0-1.0/ratio))-1.0);
   return 100.0*pow(10.0,exponent);
 }
-inline bool compensateClimate(float rawT,float rawH,float &t,float &h,float temperatureOffset=4.9f,float humidityOffset=0.0f) {
-  if(!validClimateOffsets(temperatureOffset,humidityOffset))return false;
-  if(!isfinite(rawT)||!isfinite(rawH)||rawT< -40||rawT>125||rawH<0||rawH>100)return false;
-  t=rawT-temperatureOffset;
-  const float vapor=saturationPressure(rawT);
-  const float denominator=10132500.0f-rawH*vapor;
-  if(denominator<=0)return false;
-  const float mixing=622.0f*rawH*vapor/denominator;
-  const float corrected=mixing*0.8915f+0.2632f;
-  const float coolVapor=saturationPressure(t);
-  h=10132500.0f*corrected/(coolVapor*(622.0f+corrected));
-  if(!isfinite(h))return false;
-  // Keep relative humidity within its physical range at extreme inputs.
-  h=fminf(100.0f,fmaxf(0.0f,h+humidityOffset));
-  return true;
+inline double magnusSaturationPressure(float celsius) {
+  return 0.61078 * exp(17.27 * double(celsius) / (double(celsius) + 237.3));
+}
+// One global correction point for every consumer: display, MQTT/HA and MIoT.
+// humidityMultiplierMax caps the Magnus vapour-pressure ratio; it is not a
+// fixed humidity multiplier.
+inline bool compensateClimate(float rawT,float rawH,float &t,float &h,
+                              float temperatureOffset=4.2f,float humidityMultiplierMax=1.40f) {
+  if(!isfinite(temperatureOffset)||!isfinite(humidityMultiplierMax)||
+     temperatureOffset<0.0f||temperatureOffset>15.0f||
+     humidityMultiplierMax<1.0f||humidityMultiplierMax>2.0f||
+     !isfinite(rawT)||!isfinite(rawH)||rawT< -40||rawT>85||rawH<0||rawH>100)
+    return false;
+  const float corrected=rawT-temperatureOffset;
+  const double rawPsat=magnusSaturationPressure(rawT);
+  const double correctedPsat=magnusSaturationPressure(corrected);
+  if(!isfinite(rawPsat)||!isfinite(correctedPsat)||correctedPsat<=0.0)return false;
+  double ratio=rawPsat/correctedPsat;
+  if(!isfinite(ratio)||ratio<=0.0)return false;
+  if(ratio>humidityMultiplierMax)ratio=humidityMultiplierMax;
+  t=corrected;
+  h=float(fmin(100.0,fmax(0.0,double(rawH)*ratio)));
+  return isfinite(h);
 }
 }
