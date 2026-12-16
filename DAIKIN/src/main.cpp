@@ -253,8 +253,25 @@ static g3memory::Limits g3AdmissionLimits(){
 #include "../../BRY88BBA15G/screen_services.inc"
 #ifdef PHICOMM_G3_BLE_LAB
 // Called only by the existing G3 command/UART owner, not by a radio callback.
+// The AIRM correction is applied only to the Mi Home export. The stock screen,
+// MQTT and HA sensor values remain untouched. Offsets are configurable and
+// persisted in the existing application config so the board can be calibrated
+// without reflashing.
 static g3miot::Snapshot g3MiotSnapshot(uint32_t now){
   const auto fresh=[now](Sensor i){return readings[i].valid(now)?readings[i].value:NAN;};
+  float temperature=fresh(TEMPERATURE),humidity=fresh(HUMIDITY);
+  const float toff=config["mi_home"]["temperature_offset"]|4.2f;
+  const float hmul=config["mi_home"]["humidity_multiplier_max"]|1.40f;
+  float environmentTemperature=NAN,environmentHumidity=NAN;
+  if(isfinite(temperature)&&isfinite(humidity)&&
+     daikin::compensateClimateMagnus(temperature,humidity,toff,hmul,
+                                     environmentTemperature,environmentHumidity)){
+    temperature=environmentTemperature;
+    humidity=environmentHumidity;
+  }else{
+    temperature=NAN;
+    humidity=NAN;
+  }
   JsonVariantConst batteryStatus=screenSnapshot["status"];
   float battery=NAN;
   if(uint32_t(now-screenSnapshotAt)<20000 &&
@@ -262,8 +279,7 @@ static g3miot::Snapshot g3MiotSnapshot(uint32_t now){
      batteryStatus["battery"].is<unsigned>() &&
      batteryStatus["battery"].as<unsigned>()<=100)
     battery=batteryStatus["battery"].as<float>();
-  return {{fresh(TEMPERATURE),fresh(HUMIDITY),fresh(CO2),
-           fresh(PM25),fresh(TVOC),battery}};
+  return {{temperature,humidity,fresh(CO2),fresh(PM25),fresh(TVOC),battery}};
 }
 static void g3MiotDiagnostics(JsonObject data){
   const auto p=g3miot::productProfile();
@@ -278,6 +294,17 @@ static void g3MiotDiagnostics(JsonObject data){
   data["pairing_window"]=sdk.window;
   data["reports_accepted"]=sdk.reports;
   data["sdk_error"]=sdk.error;
+  JsonObject climate=data.createNestedObject("climate_compensation");
+  climate["method"]="magnus_tetens_absolute_humidity";
+  climate["temperature_offset"]=config["mi_home"]["temperature_offset"]|4.2f;
+  climate["humidity_multiplier_max"]=config["mi_home"]["humidity_multiplier_max"]|1.40f;
+  climate["raw_temperature"]=readings[TEMPERATURE].valid(millis())?JsonVariantConst():JsonVariantConst();
+  if(readings[TEMPERATURE].valid(millis()))climate["raw_temperature"]=readings[TEMPERATURE].value;
+  if(readings[HUMIDITY].valid(millis()))climate["raw_humidity"]=readings[HUMIDITY].value;
+  if(isfinite(sample.values[static_cast<size_t>(g3miot::Field::Temperature)]))
+    climate["mi_home_temperature"]=sample.values[static_cast<size_t>(g3miot::Field::Temperature)];
+  if(isfinite(sample.values[static_cast<size_t>(g3miot::Field::Humidity)]))
+    climate["mi_home_humidity"]=sample.values[static_cast<size_t>(g3miot::Field::Humidity)];
   JsonArray fields=data.createNestedArray("properties");
   for(size_t i=0;i<g3miot::count;++i){
     const auto field=static_cast<g3miot::Field>(i);
