@@ -467,8 +467,8 @@ static String execute(const String &body,bool binary=true){
         (hasOffset||hasMultiplier)&&
         (!hasOffset||params["temperature_offset"].is<double>())&&
         (!hasMultiplier||params["humidity_multiplier_max"].is<double>());
-      const float offset=hasOffset?params["temperature_offset"].as<float>():config["mi_home"]["temperature_offset"]|4.2f;
-      const float multiplier=hasMultiplier?params["humidity_multiplier_max"].as<float>():config["mi_home"]["humidity_multiplier_max"]|1.40f;
+      const float offset=hasOffset?params["temperature_offset"].as<float>():config["climate"]["temperature_offset"]|4.2f;
+      const float multiplier=hasMultiplier?params["humidity_multiplier_max"].as<float>():config["climate"]["humidity_multiplier_max"]|1.40f;
       valid=valid&&isfinite(offset)&&offset>=0.0f&&offset<=15.0f&&
         isfinite(multiplier)&&multiplier>=1.0f&&multiplier<=2.0f;
       if(!valid)code="invalid_params";
@@ -477,7 +477,7 @@ static String execute(const String &body,bool binary=true){
         if(!candidate.capacity())code="busy";
         else{
           candidate.set(config);
-          JsonObject climate=candidate["mi_home"].to<JsonObject>();
+          JsonObject climate=candidate["climate"].to<JsonObject>();
           climate["temperature_offset"]=offset;
           climate["humidity_multiplier_max"]=multiplier;
           if(saveConfig(candidate)){
