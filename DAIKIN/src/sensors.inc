@@ -229,7 +229,7 @@ static void pollSensors(uint32_t now){
         const float t=((th[0]<<8)|th[1])*165.0f/65536.0f-40;
         const float h=((th[2]<<8)|th[3])*100.0f/65536.0f;
         float compensatedT,compensatedH;
-        if(daikin::compensateClimate(t,h,compensatedT,compensatedH,config["climate"]["temperature_offset"]|4.9f,config["climate"]["humidity_offset"]|0.0f)){
+        if(daikin::compensateClimate(t,h,compensatedT,compensatedH,config["climate"]["temperature_offset"]|4.2f,config["climate"]["humidity_multiplier_max"]|1.40f)){
           rawTemperature.set(t,now);rawHumidity.set(h,now);
           readings[TEMPERATURE].set(compensatedT,now);readings[HUMIDITY].set(compensatedH,now);
         }
