@@ -245,12 +245,15 @@ static g3memory::Reason g3AdmissionReason=g3memory::Reason::Disabled;
 static size_t g3AdmissionHeap=0,g3AdmissionBlock=0;
 static g3memory::Limits g3SampledLimits=g3memory::labLimits;
 static bool g3CommandMemoryWaiting=false;
+#ifdef PHICOMM_G3_MIOT_RESEARCH
+static bool g3CommandMemoryReclaim=false;
+#endif
 static g3memory::Limits g3AdmissionLimits(){
 #ifdef PHICOMM_G3_MIOT_RESEARCH
   // The upstream reference runs crypto on the owner, not on NimBLE's host.
   // Keep more total RAM than the plain GATT lab without requiring a single
   // 32 KiB block (the allocations are independently bounded).
-  return g3memory::Limits{57344,16384,24576,8192};
+  return g3memory::researchLimits;
 #else
   return g3sdk::selected()?g3memory::sdkLimits:g3memory::labLimits;
 #endif
@@ -494,9 +497,18 @@ void loop(){
       (webOperation==0&&g3CommandNeedsMemory(webBody.c_str(),webBody.length()))))||
       (ownerMqtt&&g3CommandNeedsMemory(mqttPending,mqttReceived));
   static uint32_t commandMemorySince=0;
+#ifdef PHICOMM_G3_MIOT_RESEARCH
+  // First defer the queued command, allowing a transient heap dip to recover.
+  // Once teardown is requested, latch it until the owner is fully stopped.
+  const bool reserve=(ownerWeb||ownerMqtt)&&g3BleLabAllocated()&&(needsMemory||g3CommandMemoryReclaim);
+#else
   const bool reserve=(ownerWeb||ownerMqtt)&&g3BleLabAllocated()&&(needsMemory||g3CommandMemoryWaiting);
+#endif
   if(reserve&&!g3CommandMemoryWaiting)commandMemorySince=millis();
   g3CommandMemoryWaiting=reserve;
+#ifdef PHICOMM_G3_MIOT_RESEARCH
+  g3CommandMemoryReclaim=reserve&&(g3CommandMemoryReclaim||uint32_t(millis()-commandMemorySince)>=1500);
+#endif
   // Wait asynchronously: UART, BLE teardown and sensors continue to run.
   // Do not execute a queued request if reclaim failed within the HTTP deadline.
   const bool memoryTimeout=reserve&&uint32_t(millis()-commandMemorySince)>=7000;
@@ -627,7 +639,12 @@ void loop(){
       uint32_t(bleNow-connectedSince)>10000;
   g3SampledLimits=g3AdmissionLimits();
   const auto decision=g3MemoryPolicy.poll(bleNow,g3BleLabRequested(),wifiStable,busy,
-      screenWeatherMemoryWaiting||screenWeatherBusy,freeHeap,largestBlock,g3BleLabAllocated(),g3SampledLimits,g3CommandMemoryWaiting);
+      screenWeatherMemoryWaiting||screenWeatherBusy,freeHeap,largestBlock,g3BleLabAllocated(),g3SampledLimits,
+#ifdef PHICOMM_G3_MIOT_RESEARCH
+      g3CommandMemoryReclaim,true);
+#else
+      g3CommandMemoryWaiting);
+#endif
   g3AdmissionReason=decision.reason;g3AdmissionHeap=freeHeap;g3AdmissionBlock=largestBlock;
   g3BleLabPoll(decision.allow,decision.reclaim,sample);
 #endif

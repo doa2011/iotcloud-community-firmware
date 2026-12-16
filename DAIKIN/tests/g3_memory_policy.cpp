@@ -72,4 +72,43 @@ int main(){
   assert(poll(1805001,63000,25000,true,false).reclaim);
   assert(lab.retryFloor==0);
   assert(g3memory::sdkLimits.startHeap==65536);
+  // SS006 trace: the field's 20,668 B should no longer stop the SDK.
+  g3memory::Policy research;
+  auto rp=[&](uint32_t now,size_t heap,size_t block,bool allocated,bool enabled=true,bool workload=false){
+    return research.poll(now,enabled,true,false,false,heap,block,allocated,g3memory::researchLimits,workload,true);
+  };
+  assert(!rp(0,62244,47104,false).allow);
+  assert(rp(5000,62244,47104,false).allow);
+  assert(rp(5001,35864,22000,true).allow);
+  assert(rp(5100,20668,12000,true).allow);
+  auto soft=rp(6000,18000,9000,true);
+  assert(soft.allow&&!soft.reclaim);
+  assert(rp(10999,18000,9000,true).allow);
+  assert(rp(11000,25000,9000,true).allow); // transient recovered
+  assert(research.retryFloor==0);
+  assert(rp(12000,18000,9000,true).allow);
+  assert(rp(16999,18000,9000,true).allow);
+  auto stop=rp(17000,18000,9000,true);
+  assert(!stop.allow&&stop.reclaim);
+  assert(!rp(17001,35000,9000,true).allow); // do not cancel in-flight teardown
+  assert(research.startFloor(g3memory::researchLimits)==56*1024);
+  assert(!rp(18000,70896,51200,false).allow);
+  assert(!rp(47000,70896,51200,false).allow);
+  assert(rp(52000,70896,51200,false).allow);
+  assert(rp(52001,7932,8192,true).reclaim); // emergency floor
+  assert(research.startFloor(g3memory::researchLimits)==60*1024);
+  assert(!rp(172001,60000,20000,false).allow); // retry floor decays
+  assert(research.startFloor(g3memory::researchLimits)==56*1024);
+  assert(rp(177001,60000,20000,false).allow);
+  assert(rp(177002,30000,4095,true).reclaim); // largest block emergency
+  assert(rp(177003,30000,16000,true,false).reclaim);
+  assert(research.retryFloor==0);
+  g3memory::Policy urgent;
+  assert(urgent.poll(1,true,true,false,false,50000,20000,true,g3memory::researchLimits,true,true).reclaim);
+  // millis wrap must not prematurely expire the grace.
+  g3memory::Policy wrap;
+  auto wp=[&](uint32_t now){return wrap.poll(now,true,true,false,false,18000,9000,true,g3memory::researchLimits,false,true);};
+  assert(wp(UINT32_MAX-2000).allow);
+  assert(wp(2998).allow);
+  assert(wp(2999).reclaim);
 }
