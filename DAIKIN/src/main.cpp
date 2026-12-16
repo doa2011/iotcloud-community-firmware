@@ -259,19 +259,8 @@ static g3memory::Limits g3AdmissionLimits(){
 // without reflashing.
 static g3miot::Snapshot g3MiotSnapshot(uint32_t now){
   const auto fresh=[now](Sensor i){return readings[i].valid(now)?readings[i].value:NAN;};
-  float temperature=fresh(TEMPERATURE),humidity=fresh(HUMIDITY);
-  const float toff=config["mi_home"]["temperature_offset"]|4.2f;
-  const float hmul=config["mi_home"]["humidity_multiplier_max"]|1.40f;
-  float environmentTemperature=NAN,environmentHumidity=NAN;
-  if(isfinite(temperature)&&isfinite(humidity)&&
-     daikin::compensateClimateMagnus(temperature,humidity,toff,hmul,
-                                     environmentTemperature,environmentHumidity)){
-    temperature=environmentTemperature;
-    humidity=environmentHumidity;
-  }else{
-    temperature=NAN;
-    humidity=NAN;
-  }
+  // Temperature and humidity are already globally compensated at acquisition.
+  const float temperature=fresh(TEMPERATURE),humidity=fresh(HUMIDITY);
   JsonVariantConst batteryStatus=screenSnapshot["status"];
   float battery=NAN;
   if(uint32_t(now-screenSnapshotAt)<20000 &&
