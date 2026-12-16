@@ -285,8 +285,8 @@ static void g3MiotDiagnostics(JsonObject data){
   data["sdk_error"]=sdk.error;
   JsonObject climate=data.createNestedObject("climate_compensation");
   climate["method"]="magnus_tetens_absolute_humidity";
-  climate["temperature_offset"]=config["mi_home"]["temperature_offset"]|4.2f;
-  climate["humidity_multiplier_max"]=config["mi_home"]["humidity_multiplier_max"]|1.40f;
+  climate["temperature_offset"]=config["climate"]["temperature_offset"]|4.2f;
+  climate["humidity_multiplier_max"]=config["climate"]["humidity_multiplier_max"]|1.40f;
   if(readings[TEMPERATURE].valid(millis()))climate["raw_temperature"]=readings[TEMPERATURE].value;
   if(readings[HUMIDITY].valid(millis()))climate["raw_humidity"]=readings[HUMIDITY].value;
   if(isfinite(sample.values[static_cast<size_t>(g3miot::Field::Temperature)]))
