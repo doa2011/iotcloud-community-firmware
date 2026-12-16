@@ -3,6 +3,15 @@
 #include <assert.h>
 #include <stdio.h>
 int main(){
+  // Upstream AIRM v6+ climate correction: 29.6C / 53% with toff=4.2C
+  // yields about 25.4C / 68%; absolute water content remains within rounding error.
+  float envT=0,envH=0;
+  assert(daikin::compensateClimateMagnus(29.6f,53.0f,4.2f,1.40f,envT,envH));
+  assert(fabsf(envT-25.4f)<1e-4f);
+  assert(fabsf(envH-67.8f)<0.2f);
+  assert(!daikin::compensateClimateMagnus(29.6f,53.0f,16.0f,1.40f,envT,envH));
+  assert(!daikin::compensateClimateMagnus(29.6f,53.0f,4.2f,0.9f,envT,envH));
+  assert(!daikin::compensateClimateMagnus(NAN,53.0f,4.2f,1.40f,envT,envH));
   // Fixed vectors independently evaluated from the recovered stock constants.
   assert(daikin::compensatePm25(0,25,true)==6);
   assert(daikin::compensatePm25(42,28,true)==48);
