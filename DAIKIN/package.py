@@ -54,7 +54,8 @@ for sensor_variant in ('auto',):
         'firmware_variant':image_variant}
 if lab or full_test:
     manifest['experimental'] = True
-    manifest['mi_home_pairing'] = False
+    manifest['mi_home_pairing'] = full_test
+    manifest['mi_home_research'] = full_test
     manifest['manual_update_candidate'] = full_test
 manifest['frontend'] = json.loads((project/'generated'/name/'frontend.json').read_text())
 manifest['reference_commit'] = '9519f2916563a4f2d1718b2f0db825169192af82'

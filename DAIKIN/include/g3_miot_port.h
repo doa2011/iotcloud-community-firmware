@@ -69,6 +69,10 @@ public:
   bool registrationAuthorized()const{
     return status_.life==Life::Running&&allowed_&&started_&&fresh()&&port_.registered();
   }
+  Result localRead(uint16_t siid,uint16_t piid,Value &out)const{
+    if(!registrationAuthorized())return Result::Unavailable;
+    return app_.read(sample_,{true,true},siid,piid,out);
+  }
   bool sessionAuthorized(uint32_t connection)const{
     return registrationAuthorized()&&port_.authenticated(connection);
   }

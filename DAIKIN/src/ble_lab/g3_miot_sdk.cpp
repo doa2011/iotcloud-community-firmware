@@ -6,7 +6,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
 #include "freertos/task.h"
-#ifndef PHICOMM_G3_MIOT_SDK
+#if !defined(PHICOMM_G3_MIOT_SDK) && !defined(PHICOMM_G3_MIOT_RESEARCH)
 namespace g3miot { Port *authorizedPort(){return nullptr;} }
 #endif
 namespace g3sdk {
@@ -55,7 +55,7 @@ void worker(void *){
 }
 }
 bool selected(){
-#ifdef PHICOMM_G3_MIOT_SDK
+#if defined(PHICOMM_G3_MIOT_SDK) || defined(PHICOMM_G3_MIOT_RESEARCH)
   return true;
 #else
   return false;
@@ -96,7 +96,12 @@ void poll(bool allow,const g3miot::Snapshot &sample){
   active=true;
   g3miot::Status pending=status();pending.life=g3miot::Life::Starting;pending.settled=false;
   publish(pending);
-  if(xTaskCreate(worker,"g3-miot",4096,nullptr,2,nullptr)!=pdPASS){
+  #ifdef PHICOMM_G3_MIOT_RESEARCH
+  constexpr unsigned ownerStack=8192; // crypto runs here, not in NimBLE host
+#else
+  constexpr unsigned ownerStack=4096;
+#endif
+  if(xTaskCreate(worker,"g3-miot",ownerStack,nullptr,2,nullptr)!=pdPASS){
     pending.life=g3miot::Life::Off;pending.settled=true;
     publish(pending);active=false;
   }

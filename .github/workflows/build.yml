@@ -362,6 +362,8 @@ jobs:
           done
           c++ -std=c++11 -Wall -Wextra -Werror -IDAIKIN/include -IDAIKIN/miot_sdk/include DAIKIN/tests/g3_miot_wire.cpp DAIKIN/src/ble_lab/g3_miot_wire.cpp DAIKIN/src/ble_lab/g3_miot_beacon.cpp build/miot-spec.o build/miot-crypto.o build/miot-beacon.o -lcrypto -o build/g3-miot-wire
           build/g3-miot-wire
+          c++ -std=c++11 -Wall -Wextra -Werror -IDAIKIN/include DAIKIN/tests/g3_miot_research.cpp -o build/g3-miot-research
+          build/g3-miot-research
       - name: Test physical acceptance harness (fake bench only)
         run: python3 -m unittest DAIKIN.tests.test_g3_ble_hil -v
       - name: Build experimental image with the unchanged stock G3 budget
@@ -461,7 +463,7 @@ jobs:
           sha=os.environ["GITHUB_SHA"]
           assert manifest["hardware_model"]=="BRY88BBA15G" and manifest["firmware_variant"]=="full"
           assert manifest["experimental"] is True and manifest["manual_update_candidate"] is True
-          assert manifest["mi_home_pairing"] is False
+          assert manifest["mi_home_pairing"] is True and manifest["mi_home_research"] is True
           assert meta["version"]["git_commit"]==sha and meta["application"]=="daikin-g3-mi-home-test.ota.bin"
           image=(manifests[0].parent/meta["application"]).read_bytes()
           digest=hashlib.sha256(image).hexdigest()

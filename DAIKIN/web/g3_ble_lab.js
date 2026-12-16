@@ -73,10 +73,11 @@
         const state=await command('mi_home.get');
         pair.hidden=!state.pairing_supported;
         pair.disabled=!state.pairing_supported||!ble.ready||!state.registration_known||state.registered||state.pairing_window;
-        if(state.pairing_supported)note.textContent=tr('启用后等待蓝牙就绪，再开启两分钟米家配对窗口。资源不足时暂停，重启关闭。','Enable, wait until BLE is ready, then open a two-minute Mi Home pairing window. Paused under resource pressure; off after reboot.');
+        if(state.backend==='community_research')note.textContent=tr('自有设备非商业实验，仅上报温湿度、CO₂、电量。启用并等待就绪后开启配对窗口；重启关闭。','Noncommercial test on your own device. Temperature, humidity, CO₂ and battery reporting only. Enable, wait, then open pairing. Off after reboot.');
+        else if(state.pairing_supported)note.textContent=tr('启用后等待蓝牙就绪，再开启两分钟米家配对窗口。资源不足时暂停，重启关闭。','Enable, wait until BLE is ready, then open a two-minute Mi Home pairing window. Paused under resource pressure; off after reboot.');
 
         miot.textContent=[
-          state.pairing_supported?tr('米家协议层：授权 SDK','Mi Home adapter: authorized SDK'):tr('米家协议层：等待授权 SDK','Mi Home adapter: authorized SDK required'),
+          state.backend==='community_research'?tr('米家协议层：社区只读实验','Mi Home adapter: community read-only research'):state.pairing_supported?tr('米家协议层：授权 SDK','Mi Home adapter: authorized SDK'):tr('米家协议层：等待授权 SDK','Mi Home adapter: authorized SDK required'),
           ...(state.pairing_supported?[
             state.registration_known?(state.registered?tr('已注册','Registered'):tr('未注册','Unregistered')):tr('注册状态未知','Registration unknown'),
             state.pairing_window?tr('配对窗口已开启','Pairing window open'):tr('配对窗口已关闭','Pairing window closed'),

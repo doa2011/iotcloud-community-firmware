@@ -246,7 +246,14 @@ static size_t g3AdmissionHeap=0,g3AdmissionBlock=0;
 static g3memory::Limits g3SampledLimits=g3memory::labLimits;
 static bool g3CommandMemoryWaiting=false;
 static g3memory::Limits g3AdmissionLimits(){
+#ifdef PHICOMM_G3_MIOT_RESEARCH
+  // The upstream reference runs crypto on the owner, not on NimBLE's host.
+  // Keep more total RAM than the plain GATT lab without requiring a single
+  // 32 KiB block (the allocations are independently bounded).
+  return g3memory::Limits{57344,16384,24576,8192};
+#else
   return g3sdk::selected()?g3memory::sdkLimits:g3memory::labLimits;
+#endif
 }
 #endif
 #include "../../BRY88BBA15G/runtime.inc"
@@ -275,7 +282,11 @@ static void g3MiotDiagnostics(JsonObject data){
   const auto sample=g3MiotSnapshot(millis());
   const bool configured=g3miot::validProfile(p);
   const auto sdk=g3sdk::status();
+#ifdef PHICOMM_G3_MIOT_RESEARCH
+  data["backend"]="community_research";
+#else
   data["backend"]=g3sdk::available()?"authorized_sdk":"sdk_missing";
+#endif
   data["profile_configured"]=configured;
   data["registered"]=sdk.registered;
   data["registration_known"]=sdk.known;

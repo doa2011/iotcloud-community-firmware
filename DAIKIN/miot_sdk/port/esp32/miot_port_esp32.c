@@ -30,7 +30,12 @@
 #include "mbedtls/ecdsa.h"
 #include "mbedtls/sha256.h"
 #endif
+#if __has_include("esp_random.h")
 #include "esp_random.h"
+#else
+#include "esp_system.h"
+#endif
+#include "mbedtls/version.h"
 #include <string.h>
 
 /* 4.x 去掉了 MBEDTLS_PRIVATE 包装，3.x 需要它；统一给个宏 */
@@ -93,7 +98,10 @@ static int esp_ecdh_keygen(void *ctx, uint8_t pubkey64[64])
         mbedtls_ecp_group_init(&e->grp);
         mbedtls_mpi_init(&e->d);
         mbedtls_ecp_point_init(&e->Q);
-        if (mbedtls_ecp_group_load(&e->grp, MBEDTLS_ECP_DP_SECP256R1) != 0) return -1;
+        if (mbedtls_ecp_group_load(&e->grp, MBEDTLS_ECP_DP_SECP256R1) != 0) {
+            mbedtls_ecp_group_free(&e->grp);mbedtls_mpi_free(&e->d);
+            mbedtls_ecp_point_free(&e->Q);return -1;
+        }
         e->ready = 1;
     }
     /* 密钥对只生成一次（预生成：ESP32-C3 上 ~390ms，放在 a2 处理里
@@ -138,7 +146,11 @@ static int esp_ecdsa_sign(void *ctx, const uint8_t *msg, size_t len, uint8_t sig
     if (!e->ready) return -1;
 
     uint8_t digest[32];
+    #if MBEDTLS_VERSION_MAJOR < 3
+    if (mbedtls_sha256_ret(msg, len, digest, 0) != 0) return -1;
+#else
     if (mbedtls_sha256(msg, len, digest, 0) != 0) return -1;
+#endif
 
     mbedtls_mpi r, s;
     mbedtls_mpi_init(&r);
@@ -164,4 +176,16 @@ static const miot_crypto_ops_t s_esp_crypto = {
 void miot_port_esp32_crypto_init(void)
 {
     miot_crypto_set_ops(&s_esp_crypto);
+}
+
+// G3 releases crypto memory when the experimental radio is stopped.
+void miot_port_esp32_crypto_deinit(void)
+{
+    miot_crypto_set_ops(NULL);
+    if (s_ecdh.ready) {
+        mbedtls_ecp_group_free(&s_ecdh.grp);
+        mbedtls_mpi_free(&s_ecdh.d);
+        mbedtls_ecp_point_free(&s_ecdh.Q);
+    }
+    memset(&s_ecdh, 0, sizeof(s_ecdh));
 }

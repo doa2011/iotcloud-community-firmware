@@ -1,0 +1,5 @@
+# Manual research candidate: three notification characteristics, serial owner crypto.
+CONFIG_BT_NIMBLE_MAX_CCCDS=3
+CONFIG_MBEDTLS_CCM_C=y
+CONFIG_MBEDTLS_ECDH_C=y
+CONFIG_MBEDTLS_ECP_DP_SECP256R1_ENABLED=y
