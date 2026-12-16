@@ -3,12 +3,12 @@
 using namespace g3miot;
 struct Fake final:Port{
   bool bound=false,auth=false,window=false,live=false;
-  bool startOK=true,stopOK=true,pollOK=true,windowOK=true;
+  bool startOK=true,stopOK=true,pollOK=true,windowOK=true,bindOnPoll=false;
   int starts=0,stops=0,reports=0,opens=0;
   Runtime *runtime=nullptr;
   bool start(Runtime &r)override{++starts;runtime=&r;live=startOK;window=false;return startOK;}
   bool stop()override{++stops;if(stopOK){live=false;window=false;}return stopOK;}
-  bool poll()override{return pollOK;}
+  bool poll()override{if(bindOnPoll)bound=true;return pollOK;}
   bool registrationWindow(bool open)override{if(!windowOK)return false;window=open;if(open)++opens;return true;}
   bool registered()const override{return bound;}
   bool authenticated(uint32_t connection)const override{return auth&&connection==7;}
@@ -48,6 +48,19 @@ int main(){
   sdk.stopOK=false;tick(124011,false);
   assert(r.status().life==Life::Failed&&!r.status().settled&&r.status().error==5);
   tick(124012);assert(sdk.starts==3);
+  // Even when a faulty vendor still retains its authenticated connection,
+  // a later resource-ready tick must not reopen access after failed stop.
+  assert(sdk.bound&&sdk.auth&&sdk.live);
+  assert(r.read(7,101,11,v)==Result::Unauthorized);
+  // Registration loss observed before poll resets cached reports even if
+  // the SDK restores registration during the same poll.
+  Fake rebound;rebound.bound=true;rebound.auth=true;
+  Runtime rebinding(rebound,{p,1});
+  rebinding.tick(10,sample,10,true,false);assert(rebound.reports==1);
+  rebound.bound=false;rebound.bindOnPoll=true;
+  rebinding.tick(11,sample,11,true,false);
+  assert(rebound.bound&&rebound.reports==2);
+
   Fake failure;failure.startOK=false;
   Runtime startFail(failure,{p,1});
   startFail.tick(1,sample,1,true,true);

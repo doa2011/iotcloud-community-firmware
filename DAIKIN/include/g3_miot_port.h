@@ -67,7 +67,8 @@ public:
   const Status &status()const{return status_;}
   bool configured()const{return configured_;}
   Result read(uint32_t connection,uint16_t siid,uint16_t piid,Value &out)const{
-    if(!allowed_||!started_||!port_.registered()||!port_.authenticated(connection))
+    if(status_.life!=Life::Running||!allowed_||!started_||
+       !port_.registered()||!port_.authenticated(connection))
       return Result::Unauthorized;
     if(!fresh())return Result::Unavailable;
     return app_.read(sample_,{true,true},siid,piid,out);
@@ -80,8 +81,8 @@ public:
   void tick(uint32_t now,const Snapshot &snapshot,uint32_t capturedAt,
             bool allow,bool pair){
     now_=now;sample_=snapshot;writtenAt_=capturedAt;
+    if(status_.life==Life::Failed){allowed_=false;return;}
     allowed_=allow&&configured_&&fresh();
-    if(status_.life==Life::Failed)return;
     if(!allowed_){
       if(started_)shutdown(false);
       return;
@@ -93,7 +94,9 @@ public:
     }
     // Pairing remains closed until an explicit local request, and only for
     // unregistered devices. Closing never unregisters a bound product.
+    const bool wasRegistered=status_.registered;
     status_.registered=port_.registered();status_.known=true;
+    if(wasRegistered&&!status_.registered)app_.registrationLost();
     if(status_.registered||(status_.window&&uint32_t(now-windowAt_)>=120000))
       closeWindow();
     if(status_.error){shutdown(true);return;}
