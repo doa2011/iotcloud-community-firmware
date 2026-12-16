@@ -309,7 +309,7 @@ static void capabilities(JsonObject out){
 #endif
   JsonArray a=out.createNestedArray("actions");
 #ifdef PHICOMM_G3_BLE_LAB
-  a.add("ble_lab.get");a.add("ble_lab.set");a.add("mi_home.get");if(g3sdk::available())a.add("mi_home.pair");
+  a.add("ble_lab.get");a.add("ble_lab.set");a.add("mi_home.get");a.add("mi_home.set");if(g3sdk::available())a.add("mi_home.pair");
 #endif
   for(auto name:actions){
 #ifdef IOTCLOUD_BRY88_SCREEN
@@ -407,7 +407,7 @@ static String execute(const String &body,bool binary=true){
     const bool mediaStatus=phv_equal_text(&readAction,"screen.media.get")||phv_equal_text(&readAction,"screen.push.get");
     const bool shortStatus=phv_equal_text(&readAction,"screen.link.get")||phv_equal_text(&readAction,"screen.stream.get")
 #ifdef PHICOMM_G3_BLE_LAB
-      ||phv_equal_text(&readAction,"ble_lab.get")||phv_equal_text(&readAction,"ble_lab.set")||phv_equal_text(&readAction,"mi_home.get")
+      ||phv_equal_text(&readAction,"ble_lab.get")||phv_equal_text(&readAction,"ble_lab.set")||phv_equal_text(&readAction,"mi_home.get")||phv_equal_text(&readAction,"mi_home.set")
 #endif
       ;
     if(mediaStatus){
@@ -456,7 +456,37 @@ static String execute(const String &body,bool binary=true){
 #ifdef IOTCLOUD_BRY88_SCREEN
     else if(action.startsWith("ota."))code=g3OnlineCommand(action,params,data);
 #ifdef PHICOMM_G3_BLE_LAB
-    else if(action=="mi_home.get")g3MiotDiagnostics(data);
+    else if(action=="mi_home.get"){
+      if(params.size())code="invalid_params";
+      else g3MiotDiagnostics(data);
+    }
+    else if(action=="mi_home.set"){
+      const bool hasOffset=params.containsKey("temperature_offset");
+      const bool hasMultiplier=params.containsKey("humidity_multiplier_max");
+      bool valid=params.size()>=1&&params.size()<=2&&
+        (hasOffset||hasMultiplier)&&
+        (!hasOffset||params["temperature_offset"].is<double>())&&
+        (!hasMultiplier||params["humidity_multiplier_max"].is<double>());
+      const float offset=hasOffset?params["temperature_offset"].as<float>():config["mi_home"]["temperature_offset"]|4.2f;
+      const float multiplier=hasMultiplier?params["humidity_multiplier_max"].as<float>():config["mi_home"]["humidity_multiplier_max"]|1.40f;
+      valid=valid&&isfinite(offset)&&offset>=0.0f&&offset<=15.0f&&
+        isfinite(multiplier)&&multiplier>=1.0f&&multiplier<=2.0f;
+      if(!valid)code="invalid_params";
+      else{
+        DynamicJsonDocument candidate(config.capacity());
+        if(!candidate.capacity())code="busy";
+        else{
+          candidate.set(config);
+          JsonObject climate=candidate["mi_home"].to<JsonObject>();
+          climate["temperature_offset"]=offset;
+          climate["humidity_multiplier_max"]=multiplier;
+          if(saveConfig(candidate)){
+            config.set(candidate);config.shrinkToFit();invalidateBusinessStatusCache();
+          }else code="storage_error";
+        }
+      }
+      g3MiotDiagnostics(data);
+    }
     else if(action=="mi_home.pair"){
       if(params.size())code="invalid_params";
       else if(!g3sdk::available())code="unsupported_action";
