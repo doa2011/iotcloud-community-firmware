@@ -292,7 +292,7 @@ jobs:
 
   g3_ble_lab:
     name: G3 BLE ${{ matrix.candidate.label }} (no OTA publication)
-    if: github.ref == 'refs/heads/feature/g3-mi-home-ble' || github.ref == 'refs/heads/feature/g3-mi-home-memory-verify'
+    if: github.ref == 'refs/heads/feature/g3-mi-home-ble' || github.ref == 'refs/heads/feature/g3-mi-home-memory-verify' || github.ref == 'refs/heads/feature/g3-mi-home-sdk-integration'
     needs: frontend
     runs-on: ubuntu-22.04
     strategy:
@@ -414,7 +414,7 @@ jobs:
 
   g3_mi_home_sign:
     name: Sign exact G3 manual-update test artifact (no release)
-    if: github.repository == 'doa2011/iotcloud-community-firmware' && github.ref == 'refs/heads/feature/g3-mi-home-ble' && github.event_name == 'push'
+    if: github.repository == 'doa2011/iotcloud-community-firmware' && (github.ref == 'refs/heads/feature/g3-mi-home-ble' || github.ref == 'refs/heads/feature/g3-mi-home-sdk-integration') && github.event_name == 'push'
     needs: [g3_ble_lab, esp]
     runs-on: ubuntu-latest
     environment: g3-dev-signing
