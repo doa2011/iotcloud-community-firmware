@@ -18,7 +18,7 @@
       const note = h('p',{},tr('仅限自有设备测试。启用后附近设备可读取传感器；重启关闭，不支持米家绑定。','Local test only. Nearby clients can read sensor data when enabled. Off after reboot; no Mi Home pairing.'));
       let enabled = false;
       function render(s) {
-        const reason = {
+        const reasons = {
           disabled:tr('已关闭','Disabled'),
           wifi_not_stable:tr('等待 Wi-Fi 稳定','Waiting for stable Wi-Fi'),
           g3_busy:tr('G3 正在执行其他任务','G3 busy'),
@@ -30,7 +30,8 @@
           low_memory_cooldown:tr('低内存回收后冷却','Low-memory recovery cooldown'),
           quiet_wait:tr('等待空闲稳定','Waiting for quiet interval'),
           allowed:tr('满足启动或运行条件','Admitted')
-        }[s.admission_reason]||s.admission_reason||'—';
+        };
+        const reason=reasons[s.admission_reason]||s.admission_reason||'—';
         enabled = !!s.enabled;
         toggle.textContent=enabled?tr('停用','Disable'):tr('启用','Enable');
         summary.textContent=[
@@ -43,6 +44,10 @@
         details.textContent=[
           tr('生命周期','Lifecycle')+': '+s.lifecycle,
           tr('调度状态','Admission')+': '+reason,
+          ...(s.last_reclaim_reason?[
+            tr('最近回收原因','Last reclaim reason')+': '+(reasons[s.last_reclaim_reason]||s.last_reclaim_reason),
+            tr('回收触发内存：可用 / 最大块','Reclaim trigger: free / largest')+': '+s.last_reclaim_heap+' / '+s.last_reclaim_block+' B'
+          ]:[]),
           tr('调度采样：可用 / 最大块','Admission sample: free / largest')+': '+s.admission_heap+' / '+s.admission_block+' B',
           tr('启动门槛：可用 / 最大块','Start minimum: free / largest')+': '+s.start_heap+' / '+s.start_block+' B',
           tr('运行门槛：可用 / 最大块','Run minimum: free / largest')+': '+s.run_heap+' / '+s.run_block+' B',

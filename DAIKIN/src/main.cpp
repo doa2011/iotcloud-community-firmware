@@ -242,6 +242,9 @@ static std::atomic<bool> screenJpegBusy{false}, screenMediaOtaPreparing{false};
 #include "../include/g3_miot_product.h"
 static g3memory::Policy g3MemoryPolicy;
 static g3memory::Reason g3AdmissionReason=g3memory::Reason::Disabled;
+static g3memory::Reason g3LastReclaimReason=g3memory::Reason::Disabled;
+static bool g3ReclaimRecorded=false,g3HasReclaim=false;
+static size_t g3LastReclaimHeap=0,g3LastReclaimBlock=0;
 static size_t g3AdmissionHeap=0,g3AdmissionBlock=0;
 static g3memory::Limits g3SampledLimits=g3memory::labLimits;
 static bool g3CommandMemoryWaiting=false;
@@ -350,6 +353,14 @@ static void g3MiotDiagnostics(JsonObject data){
 #ifdef IOTCLOUD_BRY88_SCREEN
 static const char *g3OnlineCommand(const String &,JsonObjectConst,JsonObject);
 static void g3OnlinePoll();
+#endif
+#ifdef PHICOMM_G3_MIOT_RESEARCH
+static bool g3SmallAlbumControl(const ph_value &action,size_t n){
+  return n<=512&&(phv_equal_text(&action,"screen.album.mode.start")||
+       phv_equal_text(&action,"screen.album.mode.stop")||phv_equal_text(&action,"screen.album.mode.wake")||
+       phv_equal_text(&action,"screen.album.mode.frame")||phv_equal_text(&action,"screen.album.set")||
+       phv_equal_text(&action,"screen.album.clear"));
+}
 #endif
 #include "commands.inc"
 #include "http.inc"
@@ -474,6 +485,12 @@ static bool g3CommandNeedsMemory(const char *bytes,size_t n){
        phv_equal_text(&action,"mi_home.get")||phv_equal_text(&action,"status.get")||
        phv_equal_text(&action,"config.get")||phv_equal_text(&action,"screen.link.get")){
       peak=6*1024;largest=4096;
+#ifdef PHICOMM_G3_MIOT_RESEARCH
+    }else if(g3SmallAlbumControl(action,n)){
+      // Small control packets, not full image/JSON transfers. Keep a reserve
+      // for parsing/response and leave large or malformed-sized inputs guarded.
+      peak=g3memory::researchAlbumControlPeak;largest=g3memory::researchAlbumControlBlock;
+#endif
     }else if(phv_equal_text(&action,"screen.media.get")||phv_equal_text(&action,"screen.album.mode.get")){
       peak=14*1024;largest=8192;
     }
@@ -625,26 +642,40 @@ void loop(){
   g3OnlinePoll();
   screenPoll(millis());
 #ifdef PHICOMM_G3_BLE_LAB
-  // BLE remains subordinate to screen transfers, weather TLS and ESP OTA.
+  // BLE remains subordinate to resource-heavy screen operations, weather TLS and ESP OTA.
   const uint32_t bleNow=millis();
   const auto sample=g3MiotSnapshot(bleNow);
   const auto caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
   const size_t freeHeap=heap_caps_get_free_size(caps),largestBlock=heap_caps_get_largest_free_block(caps);
+  const bool mediaBusy=g3memory::mediaBlocksBle(
+#ifdef PHICOMM_G3_MIOT_RESEARCH
+      true,
+#else
+      false,
+#endif
+      screenRelay.connection||screenRelay.closing||screenRelay.pending,
+      screenOtaActive(),screenJpegBusy.load(),screenMediaNeedsFastPoll());
   const bool busy=otaActive||g3OnlineBusy||screenUploadBusy||screenImage.active||
       screenFontBusy()||screenWallpaper.active||screenWallpaper.pending||
-      screenWeatherBusy||screenJpegBusy.load()||screenMediaOtaPreparing.load()||
-      screenMediaNeedsFastPoll()||screenOtaPowerLeaseActive()||
+      screenWeatherBusy||mediaBusy||screenMediaOtaPreparing.load()||
+      screenOtaPowerLeaseActive()||
       screenPowerPhase.load()!=POWER_IDLE||rebootAt;
   const bool wifiStable=WiFi.status()==WL_CONNECTED&&connectedSince&&
       uint32_t(bleNow-connectedSince)>10000;
   g3SampledLimits=g3AdmissionLimits();
+  const bool bleAllocated=g3BleLabAllocated();
   const auto decision=g3MemoryPolicy.poll(bleNow,g3BleLabRequested(),wifiStable,busy,
-      screenWeatherMemoryWaiting||screenWeatherBusy,freeHeap,largestBlock,g3BleLabAllocated(),g3SampledLimits,
+      screenWeatherMemoryWaiting||screenWeatherBusy,freeHeap,largestBlock,bleAllocated,g3SampledLimits,
 #ifdef PHICOMM_G3_MIOT_RESEARCH
       g3CommandMemoryReclaim,true);
 #else
       g3CommandMemoryWaiting);
 #endif
+  if(!bleAllocated)g3ReclaimRecorded=false;
+  else if(decision.reclaim&&!g3ReclaimRecorded){
+    g3ReclaimRecorded=g3HasReclaim=true;
+    g3LastReclaimReason=decision.reason;g3LastReclaimHeap=freeHeap;g3LastReclaimBlock=largestBlock;
+  }
   g3AdmissionReason=decision.reason;g3AdmissionHeap=freeHeap;g3AdmissionBlock=largestBlock;
   g3BleLabPoll(decision.allow,decision.reclaim,sample);
 #endif

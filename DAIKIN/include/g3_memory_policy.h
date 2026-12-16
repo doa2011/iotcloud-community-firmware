@@ -19,6 +19,14 @@ inline bool workloadFits(size_t heap,size_t block,size_t peak,size_t largest){
 constexpr Limits sdkLimits={65536,32768,24576,16384};
 // SS006 experimental backend only; leave the plain lab and authorized SDK unchanged.
 constexpr Limits researchLimits={52*1024,16*1024,20*1024,8*1024};
+// Album JPEG uploads use the fixed UART packet buffer; mailbox and baud
+// negotiation alone are latency-sensitive, not exclusive heap consumers.
+// MJPEG relay and screen OTA still receive exclusive admission.
+inline bool mediaBlocksBle(bool research,bool relay,bool ota,bool jpeg,bool fastPoll){
+  return research?(relay||ota):(jpeg||fastPoll||relay||ota);
+}
+constexpr size_t researchAlbumControlPeak=12*1024;
+constexpr size_t researchAlbumControlBlock=4096;
 enum class Reason : uint8_t { Disabled, Wifi, Busy, Weather, Workload, Heap, Block, Quiet, Cooldown, Headroom, Allowed };
 inline const char *reasonName(Reason r){
   switch(r){

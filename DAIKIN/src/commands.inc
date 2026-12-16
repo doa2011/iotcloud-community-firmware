@@ -410,6 +410,13 @@ static String execute(const String &body,bool binary=true){
       ||phv_equal_text(&readAction,"ble_lab.get")||phv_equal_text(&readAction,"ble_lab.set")||phv_equal_text(&readAction,"mi_home.get")||phv_equal_text(&readAction,"mi_home.set")
 #endif
       ;
+#ifdef PHICOMM_G3_MIOT_RESEARCH
+    if(g3SmallAlbumControl(readAction,body.length())){
+      // A bounded album command returns only a request/id/state receipt.
+      // Match the smaller admission budget to actual JSON allocation sizes.
+      requestCapacity=1024;replyCapacity=4096;
+    } else
+#endif
     if(mediaStatus){
       // Both reject all params. Keep the full queue/history reply budget.
       requestCapacity=1024;
@@ -505,6 +512,10 @@ static String execute(const String &body,bool binary=true){
       data["largest_block"]=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
       const auto limits=g3SampledLimits;
       data["admission_reason"]=g3memory::reasonName(g3AdmissionReason);
+      if(g3HasReclaim){
+        data["last_reclaim_reason"]=g3memory::reasonName(g3LastReclaimReason);
+        data["last_reclaim_heap"]=g3LastReclaimHeap;data["last_reclaim_block"]=g3LastReclaimBlock;
+      }
       data["admission_heap"]=g3AdmissionHeap;data["admission_block"]=g3AdmissionBlock;
       data["start_heap"]=g3MemoryPolicy.startFloor(limits);data["start_block"]=limits.startBlock;
       data["run_heap"]=limits.runHeap;data["run_block"]=limits.runBlock;

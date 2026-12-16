@@ -111,4 +111,27 @@ int main(){
   assert(wp(UINT32_MAX-2000).allow);
   assert(wp(2998).allow);
   assert(wp(2999).reclaim);
+  // Album operations no longer force SS006 radio teardown.
+  assert(!g3memory::mediaBlocksBle(true,false,false,true,true));
+  assert(!g3memory::mediaBlocksBle(true,false,false,false,true));
+  assert(g3memory::mediaBlocksBle(true,true,false,false,true));
+  assert(g3memory::mediaBlocksBle(true,false,true,true,true));
+  assert(g3memory::mediaBlocksBle(false,false,false,true,true)); // legacy unchanged
+  assert(g3memory::workloadFits(27992,8192,g3memory::researchAlbumControlPeak,g3memory::researchAlbumControlBlock));
+  assert(!g3memory::workloadFits(27992,8192,20*1024,8192));
+  assert(!g3memory::workloadFits(19000,8192,g3memory::researchAlbumControlPeak,g3memory::researchAlbumControlBlock));
+  g3memory::Policy album;
+  auto ap=[&](uint32_t now,size_t heap,size_t block,bool relay,bool ota){
+    return album.poll(now,true,true,g3memory::mediaBlocksBle(true,relay,ota,true,true),
+       false,heap,block,true,g3memory::researchLimits,false,true);
+  };
+  assert(ap(0,36400,20480,false,false).allow); // field heap before reclaim
+  assert(ap(100,27992,8192,false,false).allow);
+  assert(ap(200,19000,8192,false,false).allow); // soft pressure
+  assert(ap(5100,19000,8192,false,false).allow);
+  assert(ap(5200,30000,8192,false,false).allow); // short dip recovered
+  assert(ap(5300,5052,8192,false,false).reclaim); // emergency protection intact
+  g3memory::Policy camera;
+  assert(camera.poll(0,true,true,g3memory::mediaBlocksBle(true,true,false,false,true),
+      false,36400,20480,true,g3memory::researchLimits,false,true).reclaim);
 }
