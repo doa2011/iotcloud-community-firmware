@@ -1,13 +1,16 @@
 file(GLOB sources "*.c" "*.cpp")
 if(PHICOMM_G3_BLE_LAB)
-  list(APPEND sources "ble_lab/g3_ble_lab.cpp" "ble_lab/g3_miot_sdk.cpp")
+  list(APPEND sources "ble_lab/g3_ble_lab.cpp" "ble_lab/g3_miot_sdk.cpp"
+    "ble_lab/g3_miot_wire.cpp" "ble_lab/g3_miot_beacon.cpp"
+    "../miot_sdk/src/miot_spec.c" "../miot_sdk/src/miot_crypto.c"
+    "../miot_sdk/src/miot_beacon.c")
   if(PHICOMM_G3_MIOT_SDK)
     if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/miot_private/port.cpp" OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../include/g3_miot_product.local.h")
       message(FATAL_ERROR "Authorized SDK port and MIoT product mapping required")
     endif()
     list(APPEND sources "miot_private/port.cpp")
   endif()
-  idf_component_register(SRCS ${sources} PRIV_REQUIRES bt)
+  idf_component_register(SRCS ${sources} PRIV_INCLUDE_DIRS "../miot_sdk/include" PRIV_REQUIRES bt)
   if(NOT CONFIG_BT_NIMBLE_ENABLED)
     message(FATAL_ERROR "G3 BLE lab requires NimBLE")
   endif()

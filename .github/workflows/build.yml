@@ -355,6 +355,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential libssl-dev
           python3 -m pip install platformio==6.2.0 cryptography==46.0.3 msgpack==1.1.2 -r requirements-build.txt
+      - name: Test encrypted MIoT Spec and MiBeacon data plane
+        run: |
+          for codec in spec crypto beacon; do
+            cc -std=c99 -Wall -Wextra -Werror -IDAIKIN/miot_sdk/include -c DAIKIN/miot_sdk/src/miot_${codec}.c -o build/miot-${codec}.o
+          done
+          c++ -std=c++11 -Wall -Wextra -Werror -IDAIKIN/include -IDAIKIN/miot_sdk/include DAIKIN/tests/g3_miot_wire.cpp DAIKIN/src/ble_lab/g3_miot_wire.cpp DAIKIN/src/ble_lab/g3_miot_beacon.cpp build/miot-spec.o build/miot-crypto.o build/miot-beacon.o -lcrypto -o build/g3-miot-wire
+          build/g3-miot-wire
       - name: Test physical acceptance harness (fake bench only)
         run: python3 -m unittest DAIKIN.tests.test_g3_ble_hil -v
       - name: Build experimental image with the unchanged stock G3 budget

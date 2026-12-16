@@ -39,7 +39,7 @@ class Runtime {
   Application app_;
   bool configured_,allowed_=false,started_=false;
   Snapshot sample_{{NAN,NAN,NAN,NAN,NAN,NAN}};
-  uint32_t writtenAt_=0,now_=0,windowAt_=0;
+  uint32_t writtenAt_=0,now_=0,windowAt_=0,registrationEpoch_=0;
   Status status_;
   bool fresh()const{return uint32_t(now_-writtenAt_)<=3000;}
   void closeWindow(){
@@ -50,7 +50,7 @@ class Runtime {
   }
   void clearSession(){
     status_.known=false;status_.registered=false;status_.advertising=false;
-    app_.registrationLost();
+    registrationLost();
   }
   void shutdown(bool failed){
     allowed_=false;
@@ -66,6 +66,12 @@ public:
   Runtime(Port &port,Profile profile):port_(port),app_(profile),configured_(validProfile(profile)){}
   const Status &status()const{return status_;}
   bool configured()const{return configured_;}
+  bool registrationAuthorized()const{
+    return status_.life==Life::Running&&allowed_&&started_&&fresh()&&port_.registered();
+  }
+  bool sessionAuthorized(uint32_t connection)const{
+    return registrationAuthorized()&&port_.authenticated(connection);
+  }
   Result read(uint32_t connection,uint16_t siid,uint16_t piid,Value &out)const{
     if(status_.life!=Life::Running||!allowed_||!started_||
        !port_.registered()||!port_.authenticated(connection))
@@ -75,7 +81,8 @@ public:
   }
   // Called from the authorized SDK owner on unbind, including a rapid
   // unbind/rebind between polls. Never invoked by an unauthenticated peer.
-  void registrationLost(){app_.registrationLost();}
+  uint32_t registrationEpoch()const{return registrationEpoch_;}
+  void registrationLost(){++registrationEpoch_;app_.registrationLost();}
   // Pairing is a one-shot local request. Never reopen on memory recovery.
   // If busy, reject the request and stop; the owner must ask again.
   void tick(uint32_t now,const Snapshot &snapshot,uint32_t capturedAt,
@@ -96,7 +103,7 @@ public:
     // unregistered devices. Closing never unregisters a bound product.
     const bool wasRegistered=status_.registered;
     status_.registered=port_.registered();status_.known=true;
-    if(wasRegistered&&!status_.registered)app_.registrationLost();
+    if(wasRegistered&&!status_.registered)registrationLost();
     if(status_.registered||(status_.window&&uint32_t(now-windowAt_)>=120000))
       closeWindow();
     if(status_.error){shutdown(true);return;}
@@ -107,7 +114,7 @@ public:
     const bool previouslyRegistered=status_.registered;
     if(!port_.poll()){status_.error=3;shutdown(true);return;}
     status_.registered=port_.registered();
-    if(previouslyRegistered&&!status_.registered)app_.registrationLost();
+    if(previouslyRegistered&&!status_.registered)registrationLost();
     if(status_.registered)closeWindow();
     if(status_.error){shutdown(true);return;}
     status_.advertising=port_.advertising();
